@@ -160,7 +160,6 @@ whatsapp). Мосты в matrix-docker-ansible-deploy ходят в
 ```yaml
 nas_socks5_tunnel_manage: true
 nas_socks5_tunnel_vps_host: "proxy.lightnode.ru"   # имя из split-DNS роутера, указывает на VPS с прокси
-nas_socks5_tunnel_authorize_host: "203.0.113.10"   # IP VPS для авторизации ключа с управляющей машины (опционально)
 ```
 
 Потом `just socks5-tunnel --ask-vault-pass`. При первом запуске роль:
@@ -185,12 +184,28 @@ nas_socks5_tunnel_authorize_host: "203.0.113.10"   # IP VPS для автори�
 машины на VPS под своим админским ключом (`ssh root@<vps>` работает
 без пароля) — иначе шаг упадёт с `Permission denied`.
 
-**⚠️ Управляющая машина резолвит VPS своими DNS**, а не split-DNS
-роутера: если `nas_socks5_tunnel_vps_host` — имя, известное только
-роутеру (dnsmasq), шаг авторизации у управляющей машины упадёт с
-`Could not resolve hostname`. Задай `nas_socks5_tunnel_authorize_host`
-(реальный IP VPS) — авторизация идёт по нему, а туннель с NAS продолжает
-ходить по имени `nas_socks5_tunnel_vps_host`.
+**⚠️ Управляющая машина должна резолвить зону lightnode.ru**: имя
+`nas_socks5_tunnel_vps_host` известно только split-DNS роутера
+(dnsmasq), публичные резолверы его не отдают. Настрой systemd-resolved
+управляющей машины один раз — доменная зона `~lightnode.ru` ходит в
+роутер, всё остальное остаётся на текущих резолверах (см. раздел
+«Настройка управляющей машины» ниже). Авторизация ключа идёт по имени
+`nas_socks5_tunnel_vps_host` — без хардкода IP в переменных.
+
+### Настройка управляющей машины (один раз)
+
+Управляющая машина резолвит зону `lightnode.ru` через роутер, не делая
+его глобальным резолвером — `/etc/systemd/resolved.conf.d/router-dns.conf`:
+
+```ini
+[Resolve]
+DNS=192.168.8.1
+Domains=~lightnode.ru
+```
+
+`systemctl restart systemd-resolved` и проверка: `resolvectl query
+proxy.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` продолжает
+резолвиться через публичные резолверы.
 
 ### Смена прокси-сервера
 
@@ -200,8 +215,7 @@ whatsapp). Туннель держит ОДНО ssh-соединение и са
 к новому серверу — смена сервера это:
 
 1. правь запись `proxy.lightnode.ru` в OpenWrt Hosts (dnsmasq) на IP
-   нового сервера (и `nas_socks5_tunnel_authorize_host` в host_vars,
-   если авторизация идёт по IP);
+   нового сервера;
 2. на новом сервере: поставь SOCKS5 (Amnezia) с теми же кредами и портом
    44135 и добавь в `/root/.ssh/authorized_keys` строку
    `restrict,port-forwarding <содержимое /root/.ssh/id_ed25519_socks5_tunnel.pub с NAS>`;
@@ -302,7 +316,6 @@ systemctl status matrix-socks5-tunnel
 - `nas_ups_ntfy_password` — пароль для netrc; в host_vars ссылается на `secret_nas_ups_ntfy_password` из ansible-vault (см. «Секреты» выше)
 - `nas_socks5_tunnel_manage` — включить туннель к SOCKS5-прокси на VPS (по умолчанию `false`)
 - `nas_socks5_tunnel_vps_host` — VPS с прокси и SSH (имя из split-DNS роутера или IP; пусто — тег упадёт с понятной ошибкой)
-- `nas_socks5_tunnel_authorize_host` — адрес для авторизации ключа с управляющей машины (по умолчанию `nas_socks5_tunnel_vps_host`; задай IP, если имя резолвится только роутером)
 - `nas_socks5_tunnel_vps_user` / `nas_socks5_tunnel_vps_ssh_port` — SSH-учётка и порт на VPS (`root`, `22`)
 - `nas_socks5_tunnel_local_address` — локальный адрес слушателя (`172.21.0.1` — Docker bridge gateway)
 - `nas_socks5_tunnel_local_port` — локальный порт слушателя (`44135`)
