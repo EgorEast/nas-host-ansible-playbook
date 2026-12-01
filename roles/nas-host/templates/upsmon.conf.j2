@@ -1,0 +1,19 @@
+#
+# /etc/nut/upsmon.conf
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+# Один локальный UPS, это устройство — master (сам выключает UPS после
+# shutdown). SHUTDOWNCMD срабатывает по low battery / forced shutdown.
+MONITOR {{ nas_nut_ups_name }}@localhost 1 upsmon {{ nas_nut_upsmon_password }} master
+SHUTDOWNCMD "/sbin/shutdown -h now"
+
+# Все события UPS идут в /usr/local/bin/nut-notify → journald (tag nut),
+# так что пропажа питания/потеря связи всегда видны в журнале.
+NOTIFYCMD "/usr/local/bin/nut-notify"
+NOTIFYFLAG ONLINE EXEC
+NOTIFYFLAG ONBATT EXEC
+NOTIFYFLAG LOWBATT EXEC
+NOTIFYFLAG REPLBATT EXEC
+NOTIFYFLAG COMMOK EXEC
+NOTIFYFLAG COMMBAD EXEC

@@ -26,6 +26,31 @@
     name: pwrstatd
     state: restarted
 
+- name: reload ups udev rules
+  ansible.builtin.shell: |
+    udevadm control --reload-rules
+    udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor={{ nas_nut_vendorid }} --attr-match=idProduct={{ nas_nut_productid }}
+  changed_when: true
+
+# В Debian 13 драйверы управляются через nut-driver-enumerator:
+# он следит за /etc/nut/ups.conf (path-юнит), генерирует инстансы
+# nut-driver@<ups>.service и сам перезапускает инстансы с изменившимся
+# конфигом.
+- name: restart nut driver instances
+  ansible.builtin.systemd:
+    name: nut-driver-enumerator.service
+    state: restarted
+
+- name: restart nut-server
+  ansible.builtin.systemd:
+    name: nut-server
+    state: restarted
+
+- name: restart nut-monitor
+  ansible.builtin.systemd:
+    name: nut-monitor
+    state: restarted
+
 - name: daemon reload
   ansible.builtin.systemd:
     daemon_reload: true

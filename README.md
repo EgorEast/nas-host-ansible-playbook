@@ -16,9 +16,17 @@ Ansible-роль для хостовых настроек NAS. MASH/MDAD ста�
   плейбук перезапускает его только когда API подтверждает отсутствие активных
   задач; иначе печатает ручную команду `docker restart mash-forgejo-runner`.
 - **fail2ban** — защита от брутфорса. Три jail: SSH, Nextcloud, Synapse. LAN whitelisted.
-- **CyberPower UPS (pwrstatd)** — пороги отключения (`/etc/pwrstatd.conf`) и
-  скрипты событий Power Failure / Battery Low. Опционально (`nas_ups_manage`),
-  выключено по умолчанию — не у всех хостов есть UPS.
+- **UPS мониторинг (NUT)** — CyberPower BR700ELCD (в `lsusb` виден как
+  `0764:0501 Cyber Power System CP1500 AVR UPS` — это название из usb-id
+  базы, фактическая модель проверяется `upsc cyberpower@localhost ups.model`).
+  Драйвер `usbhid-ups`, `MODE=standalone`, upsd слушает только `127.0.0.1`,
+  локальный upsmon следит за состоянием. События UPS (ONBATT / LOWBATT /
+  COMMBAD / COMMOK) логируются в journald и пушатся в ntfy через
+  `/usr/local/bin/nut-notify`. Плюс udev-правило
+  `/etc/udev/rules.d/90-ups-usb.rules` запрещает USB autosuspend для UPS
+  (VID 0764/PID 0501) — без него интерфейс UPS флапает disconnect'ами.
+  Опционально (`nas_nut_manage`), выключено по умолчанию — не у всех хостов
+  есть UPS. Тег `nut`.
 - **SOCKS5 tunnel** (`matrix-socks5-tunnel.service`) — самолечащийся
   SSH-туннель к SOCKS5-прокси на VPS. ОДНО соединение NAS<->VPS
   (keepalive + `Restart=always` — при обрыве туннель сам перезапускается
@@ -30,15 +38,17 @@ Ansible-роль для хостовых настроек NAS. MASH/MDAD ста�
 ## Что НЕ делает
 
 - **`/etc/fstab`** — `nofail,x-systemd.device-timeout=30s` для `/mnt/data` правь руками. Автоматизация fstab через ansible слишком рискованна на живой системе.
-- **Установка PowerPanel for Linux** (пакет `powerpanel`, демон `pwrstatd`) —
-  .deb с сайта CyberPower, не в apt-репозиториях. Ставь вручную один раз,
-  роль только конфигурирует уже установленный пакет (тег `ups` упадёт с
-  понятной ошибкой, если бинарник не найден).
 - **BIOS, SMART тесты** — разово, см. страницу 18.
+
+**⚠️ PowerPanel (pwrstatd) и NUT не могут работать одновременно** — оба
+демона держат USB HID-устройство UPS. Тег `nut` при запуске сам
+останавливает и выключает pwrstatd, если тот установлен. Не включай
+обе схемы параллельно.
 
 ## Секреты (ansible-vault)
 
-Пароль для `/root/.netrc` (ntfy-уведомления UPS) хранится в
+Пароль для `/root/.netrc` (ntfy-уведомления UPS; скрипт `/usr/local/bin/
+nut-notify` читает этот netrc через `curl --netrc-file`) хранится в
 `inventory/host_vars/nas/vars.yml` зашифрованным через ansible-vault.
 Соглашение: зашифрованное значение лежит в переменной с префиксом
 `secret_` (`secret_nas_ups_ntfy_password`), а обычная переменная роли
@@ -71,6 +81,12 @@ unset NTFY_PASS
 ```bash
 ansible-playbook -i inventory/hosts playbook.yml --ask-vault-pass
 ```
+
+Для NUT нужен ещё один секрет того же вида: пароль пользователя upsmon
+для upsd. Шифруется так же (`ansible-vault encrypt_string ... --name
+secret_nas_nut_upsmon_password`) и кладётся в `inventory/host_vars/nas/
+vars.yml`, а `nas_nut_upsmon_password` ссылается на него по имени.
+Пустой пароль — тег `nut` упадёт с понятной ошибкой, ничего не применит.
 
 ## Бэкапы (postgres_backup, mash + mdad)
 
@@ -115,7 +131,7 @@ ansible-playbook -i inventory/hosts playbook.yml --tags sysctl
 ansible-playbook -i inventory/hosts playbook.yml --tags hosts
 ansible-playbook -i inventory/hosts playbook.yml --tags dns-fallback
 ansible-playbook -i inventory/hosts playbook.yml --tags fail2ban
-ansible-playbook -i inventory/hosts playbook.yml --tags ups
+ansible-playbook -i inventory/hosts playbook.yml --tags nut
 ansible-playbook -i inventory/hosts playbook.yml --tags socks5-tunnel
 ```
 
@@ -131,10 +147,10 @@ just sysctl
 just hosts
 just dns-fallback
 just fail2ban
-just ups
+just nut
 just socks5-tunnel
 # extra_args пробрасываются как есть, например:
-just ups --ask-vault-pass
+just nut --ask-vault-pass
 just socks5-tunnel --ask-vault-pass
 ```
 
@@ -259,11 +275,18 @@ fail2ban-client status nextcloud
 # Разбанить IP (если случайно себя):
 fail2ban-client set sshd unbanip 1.2.3.4
 
-# UPS:
-pwrstat -status
-# должно показать State: Normal (или On Battery при отключении питания)
+# UPS (NUT):
+upsc cyberpower@localhost
+# должно быть ups.status: OL (On Line), не нулевые
+# battery.charge и battery.runtime
 
-systemctl is-active pwrstatd
+systemctl status nut-driver@cyberpower nut-server nut-monitor
+# все должны быть active (running)
+
+# События UPS (история пропаж питания и проблем связи):
+journalctl -t nut
+# ONBATT — UPS переключался на батарею, LOWBATT — низкий заряд,
+# COMMBAD/COMMOK — потеря/восстановление связи с UPS
 
 # SOCKS5 tunnel:
 ss -tlnp sport = :44135
@@ -302,18 +325,14 @@ systemctl status matrix-socks5-tunnel
 - `nas_fail2ban_maxretry` — порог по умолчанию
 - `nas_fail2ban_sshd_port` — порт системного SSH (в дефолтах `22`)
 - `nas_fail2ban_nextcloud_log` — путь к `nextcloud.log` на хосте
-- `nas_ups_manage` — включить конфигурирование UPS (по умолчанию `false`)
-- `nas_ups_powerfail_delay` — задержка перед реакцией на Power Failure, сек
-- `nas_ups_powerfail_shutdown` — выключать систему по одному факту Power Failure (без ожидания порога заряда)
-- `nas_ups_lowbatt_threshold` — порог заряда батареи (%) для Battery Low
-- `nas_ups_runtime_threshold` — порог оставшегося времени работы (сек) для Battery Low
-- `nas_ups_lowbatt_shutdown` — выключать систему при Battery Low
-- `nas_ups_shutdown_sustain` — сколько сек ждать graceful shutdown, прежде чем UPS отключит питание
-- `nas_ups_ntfy_url` — URL ntfy-топика для уведомлений о событиях UPS (пусто — уведомление через `wall`)
-- `nas_ups_ntfy_netrc_file` — путь к netrc с учёткой ntfy (по умолчанию `/root/.netrc`)
-- `nas_ups_ntfy_powerfail_message` / `nas_ups_ntfy_lowbatt_message` — текст уведомлений
-- `nas_ups_ntfy_machine` / `nas_ups_ntfy_login` — хост и логин для netrc (пусто — netrc не создаётся)
-- `nas_ups_ntfy_password` — пароль для netrc; в host_vars ссылается на `secret_nas_ups_ntfy_password` из ansible-vault (см. «Секреты» выше)
+- `nas_nut_manage` — включить мониторинг UPS через NUT (по умолчанию `false`)
+- `nas_nut_ups_name` — имя UPS в `/etc/nut/ups.conf` (`cyberpower`; обращение `upsc <имя>@localhost`)
+- `nas_nut_vendorid` / `nas_nut_productid` — USB VID:PID UPS (`0764`/`0501`)
+- `nas_nut_pollinterval` — период опроса драйвера, сек (`15`)
+- `nas_nut_offdelay` / `nas_nut_ondelay` — задержка отключения/включения выходных розеток UPS при shutdown, сек (`120`/`180`; `ondelay` должен быть больше `offdelay`, иначе UPS не включится обратно)
+- `nas_nut_upsmon_password` — пароль пользователя upsmon для upsd (в host_vars ссылается на `secret_nas_nut_upsmon_password` из ansible-vault, см. «Секреты» выше)
+- `nas_nut_ntfy_url` — URL ntfy-топика для уведомлений о событиях UPS (пусто — не пушить, в journald пишется всегда)
+- `nas_nut_ntfy_netrc_file` — путь к netrc с учёткой ntfy (по умолчанию `/root/.netrc`)
 - `nas_socks5_tunnel_manage` — включить туннель к SOCKS5-прокси на VPS (по умолчанию `false`)
 - `nas_socks5_tunnel_vps_host` — VPS с прокси и SSH (имя из split-DNS роутера или IP; пусто — тег упадёт с понятной ошибкой)
 - `nas_socks5_tunnel_vps_user` / `nas_socks5_tunnel_vps_ssh_port` — SSH-учётка и порт на VPS (`root`, `22`)

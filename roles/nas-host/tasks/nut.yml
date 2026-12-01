@@ -1,0 +1,152 @@
+---
+# Мониторинг UPS через NUT (standalone): usbhid-ups драйвер + upsd на
+# 127.0.0.1:3493 + локальный upsmon. Заменяет PowerPanel (pwrstatd):
+# оба демона не могут делить один USB HID device, поэтому pwrstatd
+# останавливается и выключается. Все события UPS (ONBATT, LOWBATT,
+# COMMBAD, ...) логируются в journald через /usr/local/bin/nut-notify —
+# так следующая пропажа питания будет диагностируемой, а не загадкой.
+
+- name: Fail if the upsmon password is not configured
+  ansible.builtin.fail:
+    msg: >-
+      nas_nut_upsmon_password пуст. Сгенерируй случайный пароль и задай
+      его в inventory/host_vars/<host>/vars.yml зашифрованным через
+      ansible-vault (secret_nas_nut_upsmon_password, см. README), либо
+      выключи фичу (nas_nut_manage: false).
+  when: nas_nut_upsmon_password | length == 0
+  tags: nut
+
+# pwrstatd (если установлен) держит USB HID device UPS — usbhid-ups
+# не сможет его заявить ("Can't claim USB device"). Убираем с дороги.
+- name: Check that PowerPanel (pwrstatd) is installed
+  ansible.builtin.stat:
+    path: /usr/sbin/pwrstatd
+  register: nas_nut_pwrstatd_bin
+  tags: nut
+
+- name: Stop and disable PowerPanel (pwrstatd) — replaced by NUT
+  ansible.builtin.systemd:
+    name: pwrstatd
+    state: stopped
+    enabled: false
+  when: nas_nut_pwrstatd_bin.stat.exists
+  tags: nut
+
+- name: Install NUT (server + client)
+  ansible.builtin.apt:
+    name:
+      - nut
+      - nut-client
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  tags: nut
+
+- name: Configure nut.conf (standalone mode)
+  ansible.builtin.template:
+    src: nut.conf.j2
+    dest: /etc/nut/nut.conf
+    owner: root
+    group: nut
+    mode: "0640"
+  notify:
+    - restart nut driver instances
+    - restart nut-server
+    - restart nut-monitor
+  tags: nut
+
+- name: Configure ups.conf (usbhid-ups driver)
+  ansible.builtin.template:
+    src: ups.conf.j2
+    dest: /etc/nut/ups.conf
+    owner: root
+    group: nut
+    mode: "0640"
+  notify:
+    - reload ups udev rules
+    - restart nut driver instances
+  tags: nut
+
+- name: Configure upsd.conf (localhost only)
+  ansible.builtin.template:
+    src: upsd.conf.j2
+    dest: /etc/nut/upsd.conf
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: restart nut-server
+  tags: nut
+
+- name: Configure upsd.users (upsmon credentials)
+  ansible.builtin.template:
+    src: upsd.users.j2
+    dest: /etc/nut/upsd.users
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: restart nut-server
+  tags: nut
+
+- name: Configure upsmon.conf (local master, journald notifications)
+  ansible.builtin.template:
+    src: upsmon.conf.j2
+    dest: /etc/nut/upsmon.conf
+    owner: root
+    group: nut
+    mode: "0640"
+  notify: restart nut-monitor
+  tags: nut
+
+- name: Install the UPS event notify script
+  ansible.builtin.template:
+    src: nut-notify.sh.j2
+    dest: /usr/local/bin/nut-notify
+    owner: root
+    group: root
+    mode: "0755"
+  tags: nut
+
+# Запрет autosuspend для USB UPS — страховка от флапов интерфейса
+# (disconnect/re-enumerate). Безвредно, если autosuspend и так выключен.
+- name: Configure the udev rule disabling autosuspend for the UPS
+  ansible.builtin.template:
+    src: 90-ups-usb.rules.j2
+    dest: /etc/udev/rules.d/90-ups-usb.rules
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - reload ups udev rules
+    - restart nut driver instances
+  tags: nut
+
+# В Debian 13 (trixie) драйверы UPS управляются не отдельным
+# nut-driver.service, а через nut-driver-enumerator: он читает
+# /etc/nut/ups.conf, генерирует инстансы nut-driver@<ups>.service,
+# включает и запускает их (path-юнит триггерится и на boot, и на
+# изменение конфига). Достаточно включить enumerator и target.
+- name: Ensure the nut-driver-enumerator service is enabled
+  ansible.builtin.systemd:
+    name: nut-driver-enumerator.service
+    enabled: true
+  tags: nut
+
+- name: Ensure the nut-driver target is enabled
+  ansible.builtin.systemd:
+    name: nut-driver.target
+    enabled: true
+  tags: nut
+
+- name: Ensure nut-server is enabled and running
+  ansible.builtin.systemd:
+    name: nut-server
+    enabled: true
+    state: started
+  tags: nut
+
+- name: Ensure nut-monitor is enabled and running
+  ansible.builtin.systemd:
+    name: nut-monitor
+    enabled: true
+    state: started
+  tags: nut

@@ -35,5 +35,8 @@ fail2ban *extra_args: (run-tags "fail2ban" extra_args)
 # Configures the CyberPower UPS (pwrstatd) — requires PowerPanel installed manually, see README
 ups *extra_args: (run-tags "ups" extra_args)
 
+# Configures UPS monitoring via NUT (replaces PowerPanel/pwrstatd — they cannot share the USB device)
+nut *extra_args: (run-tags "nut" extra_args)
+
 # Sets up the self-healing SSH tunnel to the SOCKS5 proxy on the VPS (used by the Matrix bridges) — see README
 socks5-tunnel *extra_args: (run-tags "socks5-tunnel" extra_args)

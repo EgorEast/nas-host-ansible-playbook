@@ -1,0 +1,6 @@
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+# Запрет autosuspend (power/control = on) для USB UPS — страховка от
+# флапов USB-интерфейса (disconnect/re-enumerate).
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="{{ nas_nut_vendorid }}", ATTR{idProduct}=="{{ nas_nut_productid }}", ATTR{power/control}="on"

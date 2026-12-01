@@ -133,6 +133,17 @@
   when: nas_ups_manage
   tags: ups
 
+# ─── UPS мониторинг (NUT) ────────────────────────────────────────────
+# Мониторинг UPS через NUT standalone (usbhid-ups + upsd на localhost +
+# локальный upsmon). Заменяет PowerPanel/pwrstatd — тот держит USB HID
+# device и не даёт usbhid-ups заявить устройство. Отдельные задачи в
+# tasks/nut.yml. Тег `nut` — можно точечно.
+
+- name: Include NUT (UPS monitoring) tasks
+  ansible.builtin.include_tasks: nut.yml
+  when: nas_nut_manage
+  tags: nut
+
 # ─── SOCKS5 tunnel ───────────────────────────────────────────────────
 # Самолечащийся SSH-туннель к SOCKS5-прокси на VPS (потребители — мосты
 # Matrix в mdad). Отдельные задачи в tasks/socks5-tunnel.yml. Без

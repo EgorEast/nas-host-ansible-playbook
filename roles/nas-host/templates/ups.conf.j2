@@ -1,0 +1,16 @@
+#
+# /etc/nut/ups.conf
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+# CyberPower UPS (USB HID, {{ nas_nut_vendorid }}:{{ nas_nut_productid }}).
+# offdelay/ondelay — задержки включения/отключения выходных розеток при
+# shutdown; ondelay ДОЛЖЕН быть больше offdelay.
+[{{ nas_nut_ups_name }}]
+    driver = usbhid-ups
+    port = auto
+    vendorid = {{ nas_nut_vendorid }}
+    productid = {{ nas_nut_productid }}
+    pollinterval = {{ nas_nut_pollinterval }}
+    offdelay = {{ nas_nut_offdelay }}
+    ondelay = {{ nas_nut_ondelay }}

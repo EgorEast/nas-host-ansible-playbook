@@ -1,0 +1,25 @@
+#!/bin/sh
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+# Приёмник NOTIFYCMD от upsmon: upsmon вызывает скрипт с текстом события
+# ($1), например "UPS cyberpower@localhost on battery".
+#
+# 1) Логируем ВСЕ события в journald (tag nut) — история пропаж питания
+#    и проблем связи остаётся диагностируемой.
+# 2) Опционально пушим критические события в ntfy (учётные данные из
+#    netrc, управляется тегом `ups`).
+logger -t nut "$1"
+{% if nas_nut_ntfy_url | length > 0 %}
+case "$1" in
+    *"on battery"*|*"battery is low"*|*"needs to be replaced"*|*lost*)
+        if [ -f {{ nas_nut_ntfy_netrc_file }} ]; then
+            curl -fsS --max-time 10 \
+                --netrc-file {{ nas_nut_ntfy_netrc_file }} \
+                -H "Title: NAS UPS" \
+                -d "$1" \
+                {{ nas_nut_ntfy_url }} >/dev/null 2>&1 || true
+        fi
+        ;;
+esac
+{% endif %}
