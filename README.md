@@ -50,17 +50,16 @@ PowerPanel, затем он был полностью заменён на NUT (�
 
 ## Секреты (ansible-vault)
 
-Пароль для `/root/.netrc` (ntfy-уведомления UPS; скрипт `/usr/local/bin/
-nut-notify` читает этот netrc через `curl --netrc-file`) хранится в
+Пароль пользователя upsmon для upsd хранится в
 `inventory/host_vars/nas/vars.yml` зашифрованным через ansible-vault.
 Соглашение: зашифрованное значение лежит в переменной с префиксом
-`secret_` (`secret_nas_ups_ntfy_password`), а обычная переменная роли
-(`nas_ups_ntfy_password`) на неё лишь ссылается:
+`secret_` (`secret_nas_nut_upsmon_password`), а обычная переменная роли
+(`nas_nut_upsmon_password`) на неё лишь ссылается:
 
 ```yaml
-nas_ups_ntfy_password: "{{ secret_nas_ups_ntfy_password | default('') }}"
+nas_nut_upsmon_password: "{{ secret_nas_nut_upsmon_password }}"
 
-secret_nas_ups_ntfy_password: !vault |
+secret_nas_nut_upsmon_password: !vault |
   $ANSIBLE_VAULT;1.1;AES256
   ...
 ```
@@ -71,12 +70,12 @@ secret_nas_ups_ntfy_password: !vault |
 Зашифровать пароль (не появится в истории шелла благодаря `read -s`):
 
 ```bash
-read -s -p "ntfy password: " NTFY_PASS; echo
-ansible-vault encrypt_string --ask-vault-pass "$NTFY_PASS" --name secret_nas_ups_ntfy_password
-unset NTFY_PASS
+read -s -p "upsmon password: " UPSMON_PASS; echo
+ansible-vault encrypt_string --ask-vault-pass "$UPSMON_PASS" --name secret_nas_nut_upsmon_password
+unset UPSMON_PASS
 ```
 
-Вставь результат (`secret_nas_ups_ntfy_password: !vault |...`) в
+Вставь результат (`secret_nas_nut_upsmon_password: !vault |...`) в
 `inventory/host_vars/nas/vars.yml`. Дальше при каждом запуске плейбука,
 пока в переменных есть `!vault`, нужен флаг `--ask-vault-pass` (или
 `--vault-password-file`):
@@ -85,10 +84,6 @@ unset NTFY_PASS
 ansible-playbook -i inventory/hosts playbook.yml --ask-vault-pass
 ```
 
-Для NUT нужен ещё один секрет того же вида: пароль пользователя upsmon
-для upsd. Шифруется так же (`ansible-vault encrypt_string ... --name
-secret_nas_nut_upsmon_password`) и кладётся в `inventory/host_vars/nas/
-vars.yml`, а `nas_nut_upsmon_password` ссылается на него по имени.
 Пустой пароль — тег `nut` упадёт с понятной ошибкой, ничего не применит.
 
 ## Бэкапы (postgres_backup, mash + mdad)

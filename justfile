@@ -2,7 +2,7 @@
 default:
     @{{ just_executable() }} --list --justfile {{ justfile() }}
 
-# Applies all host configuration (Docker DNS, sysctl, /etc/hosts, fallback DNS, fail2ban, UPS, socks5 tunnel)
+# Applies all host configuration (Docker DNS, sysctl, /etc/hosts, fallback DNS, fail2ban, nut, socks5 tunnel)
 install-all *extra_args:
     ansible-playbook -i inventory/hosts playbook.yml {{ extra_args }}
 
@@ -32,10 +32,7 @@ dns-fallback *extra_args: (run-tags "dns-fallback" extra_args)
 # Configures fail2ban jails (sshd, nextcloud, synapse)
 fail2ban *extra_args: (run-tags "fail2ban" extra_args)
 
-# Configures the CyberPower UPS (pwrstatd) — requires PowerPanel installed manually, see README
-ups *extra_args: (run-tags "ups" extra_args)
-
-# Configures UPS monitoring via NUT (replaces PowerPanel/pwrstatd — they cannot share the USB device)
+# Configures UPS monitoring via NUT (also purges the legacy PowerPanel/pwrstatd — they cannot share the USB device)
 nut *extra_args: (run-tags "nut" extra_args)
 
 # Sets up the self-healing SSH tunnel to the SOCKS5 proxy on the VPS (used by the Matrix bridges) — see README

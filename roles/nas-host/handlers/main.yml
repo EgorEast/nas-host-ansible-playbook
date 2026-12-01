@@ -21,11 +21,6 @@
     name: fail2ban
     state: restarted
 
-- name: restart pwrstatd
-  ansible.builtin.systemd:
-    name: pwrstatd
-    state: restarted
-
 - name: reload ups udev rules
   ansible.builtin.shell: |
     udevadm control --reload-rules
