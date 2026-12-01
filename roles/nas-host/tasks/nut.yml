@@ -18,6 +18,24 @@
   when: nas_nut_upsmon_password | length == 0
   tags: nut
 
+- name: Fail if ntfy netrc credentials are missing while ntfy pushes are enabled
+  ansible.builtin.fail:
+    msg: >-
+      nas_nut_ntfy_url задан, но учётные данные netrc пусты
+      (nas_nut_ntfy_machine / nas_nut_ntfy_login /
+      nas_nut_ntfy_password). Задай их в
+      inventory/host_vars/<host>/vars.yml — пароль зашифрованным через
+      ansible-vault (secret_nas_nut_ntfy_password, см. README), либо
+      отключи пуш (nas_nut_ntfy_url: "") или управление netrc
+      (nas_nut_ntfy_manage: false).
+  when:
+    - nas_nut_ntfy_url | length > 0
+    - nas_nut_ntfy_manage | bool
+    - nas_nut_ntfy_machine | length == 0
+        or nas_nut_ntfy_login | length == 0
+        or nas_nut_ntfy_password | length == 0
+  tags: nut
+
 # ─── Полное удаление PowerPanel (pwrstatd) ────────────────────────────
 # PowerPanel (пакет `powerpanel`, .deb с сайта CyberPower) конфликтует
 # с usbhid-ups за USB HID device UPS. Пороги владельца (battery 20% /
@@ -25,8 +43,8 @@
 # (ignorelb + override в ups.conf), поэтому pwrstatd удаляется целиком.
 # Осторожно: post-install.sh пакета кладёт юнит systemd и конфиги в
 # /etc ВНЕ ведения dpkg (postrm пустой), purge их не снимает — досыпаем
-# file state=absent (не падает, если файла уже нет). /root/.netrc и
-# /etc/nut НЕ трогаем — там живёт nut-notify и сам NUT.
+# file state=absent (не падает, если файла уже нет). /root/.netrc
+# (управляется ниже, для nut-notify) и /etc/nut при чистке НЕ трогаем.
 
 - name: Check that PowerPanel (pwrstatd) is installed
   ansible.builtin.stat:
@@ -141,6 +159,23 @@
     owner: root
     group: root
     mode: "0755"
+  tags: nut
+
+# /root/.netrc читается nut-notify через `curl --netrc-file` (Basic Auth
+# ntfy). Рендерится из переменных nas_nut_ntfy_* — при выключенном
+# управлении (nas_nut_ntfy_manage: false) или пустых machine/login
+# задача пропускается, уже существующий файл не затирается.
+- name: Configure netrc for nut-notify ntfy pushes
+  ansible.builtin.template:
+    src: netrc.j2
+    dest: "{{ nas_nut_ntfy_netrc_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - nas_nut_ntfy_manage | bool
+    - nas_nut_ntfy_machine | length > 0
+    - nas_nut_ntfy_login | length > 0
   tags: nut
 
 # Запрет autosuspend для USB UPS — страховка от флапов интерфейса

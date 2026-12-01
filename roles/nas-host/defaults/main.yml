@@ -94,6 +94,16 @@ nas_nut_upsmon_password: ""
 nas_nut_ntfy_url: ""
 nas_nut_ntfy_netrc_file: "/root/.netrc"
 
+# netrc-файл для пушей nut-notify — рендерится тегом `nut` (шаблон
+# netrc.j2, Basic Auth ntfy). nas_nut_ntfy_manage — выключатель
+# управления файлом (при false существующий netrc не трогается).
+# Machine/login пустые по умолчанию: если задан nas_nut_ntfy_url,
+# тег упадёт с понятной ошибкой, иначе задача просто пропустится.
+nas_nut_ntfy_manage: true
+nas_nut_ntfy_machine: ""
+nas_nut_ntfy_login: ""
+nas_nut_ntfy_password: ""
+
 # ─── SOCKS5 tunnel ───────────────────────────────────────────────────
 # Самолечащийся SSH-туннель к SOCKS5-прокси на VPS: ОДНО соединение
 # (keepalive + Restart=always), слушает на Docker-bridge gateway, чтобы

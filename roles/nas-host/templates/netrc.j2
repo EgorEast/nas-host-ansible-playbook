@@ -1,0 +1,7 @@
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+# netrc-файл с учёткой ntfy — читается nut-notify через
+# `curl --netrc-file` для пушей критических событий UPS.
+machine {{ nas_nut_ntfy_machine }}
+login {{ nas_nut_ntfy_login }}
+password {{ nas_nut_ntfy_password }}
