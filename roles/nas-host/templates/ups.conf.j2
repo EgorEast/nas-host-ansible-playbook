@@ -14,3 +14,11 @@
     pollinterval = {{ nas_nut_pollinterval }}
     offdelay = {{ nas_nut_offdelay }}
     ondelay = {{ nas_nut_ondelay }}
+
+    # LB-порог (триггер shutdown в upsmon): не верить флагу LB от UPS
+    # (UPS-native battery.charge.low = 10%), а вычислять самим по порогам,
+    # повторяющим прежние настройки pwrstatd (lowbatt-threshold /
+    # runtime-threshold). LB при заряде < charge.low ИЛИ runtime < runtime.low.
+    ignorelb
+    override.battery.charge.low = {{ nas_nut_battery_charge_low }}
+    override.battery.runtime.low = {{ nas_nut_battery_runtime_low }}

@@ -124,6 +124,15 @@ nas_nut_pollinterval: 15
 nas_nut_offdelay: 120
 nas_nut_ondelay: 180
 
+# Порог LB (триггер для SHUTDOWNCMD в upsmon), воспроизводит владельческие
+# пороги pwrstatd из прежней настройки (lowbatt-threshold=20%,
+# runtime-threshold=300с). UPS-native battery.charge.low у BR700ELCD — 10%,
+# поэтому в ups.conf ставится ignorelb + override* на эти значения. LB
+# поднимается, когда заряд < nas_nut_battery_charge_low ИЛИ остаточный
+# runtime < nas_nut_battery_runtime_low — как в pwrstatd (OR).
+nas_nut_battery_charge_low: 20
+nas_nut_battery_runtime_low: 300
+
 # Пароль пользователя upsmon для upsd. Пусто по умолчанию — тег `nut`
 # упадёт с понятной ошибкой. Храни зашифрованным через ansible-vault
 # (secret_nas_nut_upsmon_password), см. README.

@@ -11,9 +11,11 @@ SHUTDOWNCMD "/sbin/shutdown -h now"
 # Все события UPS идут в /usr/local/bin/nut-notify → journald (tag nut),
 # так что пропажа питания/потеря связи всегда видны в журнале.
 NOTIFYCMD "/usr/local/bin/nut-notify"
+NOTIFYFLAG SYSTEM EXEC
 NOTIFYFLAG ONLINE EXEC
 NOTIFYFLAG ONBATT EXEC
 NOTIFYFLAG LOWBATT EXEC
 NOTIFYFLAG REPLBATT EXEC
 NOTIFYFLAG COMMOK EXEC
 NOTIFYFLAG COMMBAD EXEC
+NOTIFYFLAG NOCOMM EXEC
