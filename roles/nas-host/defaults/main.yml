@@ -106,8 +106,9 @@ nas_ups_ntfy_password: ""
 # ─── UPS мониторинг (NUT) ────────────────────────────────────────────
 # NUT standalone: usbhid-ups драйвер + upsd (только 127.0.0.1) + локальный
 # upsmon. Конфликтует с PowerPanel (pwrstatd) за USB HID device — тег `nut`
-# сам останавливает и выключает pwrstatd, если тот установлен. По умолчанию
-# выключено — включай в host_vars (`nas_nut_manage: true`).
+# сам удаляет pwrstatd (apt purge пакета `powerpanel` + остатки в /etc),
+# если тот установлен. По умолчанию выключено — включай в host_vars
+# (`nas_nut_manage: true`).
 nas_nut_manage: false
 
 # Имя UPS в /etc/nut/ups.conf (обращение: upsc <имя>@localhost)

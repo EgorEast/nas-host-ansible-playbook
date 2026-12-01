@@ -41,9 +41,12 @@ Ansible-роль для хостовых настроек NAS. MASH/MDAD ста�
 - **BIOS, SMART тесты** — разово, см. страницу 18.
 
 **⚠️ PowerPanel (pwrstatd) и NUT не могут работать одновременно** — оба
-демона держат USB HID-устройство UPS. Тег `nut` при запуске сам
-останавливает и выключает pwrstatd, если тот установлен. Не включай
-обе схемы параллельно.
+демона держат USB HID-устройство UPS. История: раньше UPS обслуживался
+PowerPanel, затем он был полностью заменён на NUT (пороги 20 %/300 с
+перенесены в `ups.conf`). Тег `nut` при запуске сам удаляет pwrstatd —
+`apt purge` пакета `powerpanel` плюс остатки от его post-install.sh
+(`/etc/pwrstatd*`, юнит `/etc/systemd/system/pwrstatd.service`). Не
+ставь PowerPanel обратно, пока работает NUT.
 
 ## Секреты (ansible-vault)
 

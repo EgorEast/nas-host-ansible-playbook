@@ -2,7 +2,9 @@
 # Мониторинг UPS через NUT (standalone): usbhid-ups драйвер + upsd на
 # 127.0.0.1:3493 + локальный upsmon. Заменяет PowerPanel (pwrstatd):
 # оба демона не могут делить один USB HID device, поэтому pwrstatd
-# останавливается и выключается. Все события UPS (ONBATT, LOWBATT,
+# удаляется полностью — purge пакета `powerpanel` плюс остатки от его
+# post-install.sh (юнит systemd, конфиги и скрипты в /etc/pwrstatd*),
+# которые dpkg сам не снимает. Все события UPS (ONBATT, LOWBATT,
 # COMMBAD, ...) логируются в journald через /usr/local/bin/nut-notify —
 # так следующая пропажа питания будет диагностируемой, а не загадкой.
 
@@ -16,20 +18,55 @@
   when: nas_nut_upsmon_password | length == 0
   tags: nut
 
-# pwrstatd (если установлен) держит USB HID device UPS — usbhid-ups
-# не сможет его заявить ("Can't claim USB device"). Убираем с дороги.
+# ─── Полное удаление PowerPanel (pwrstatd) ────────────────────────────
+# PowerPanel (пакет `powerpanel`, .deb с сайта CyberPower) конфликтует
+# с usbhid-ups за USB HID device UPS. Пороги владельца (battery 20% /
+# runtime 300с, shutdown только при low battery) перенесены в NUT
+# (ignorelb + override в ups.conf), поэтому pwrstatd удаляется целиком.
+# Осторожно: post-install.sh пакета кладёт юнит systemd и конфиги в
+# /etc ВНЕ ведения dpkg (postrm пустой), purge их не снимает — досыпаем
+# file state=absent (не падает, если файла уже нет). /root/.netrc и
+# /etc/nut НЕ трогаем — там живёт nut-notify и сам NUT.
+
 - name: Check that PowerPanel (pwrstatd) is installed
   ansible.builtin.stat:
     path: /usr/sbin/pwrstatd
   register: nas_nut_pwrstatd_bin
   tags: nut
 
-- name: Stop and disable PowerPanel (pwrstatd) — replaced by NUT
+- name: Stop and disable PowerPanel (pwrstatd) before removal
   ansible.builtin.systemd:
     name: pwrstatd
     state: stopped
     enabled: false
   when: nas_nut_pwrstatd_bin.stat.exists
+  tags: nut
+
+- name: Purge the PowerPanel package — replaced by NUT
+  ansible.builtin.apt:
+    name: powerpanel
+    state: absent
+    purge: true
+  when: nas_nut_pwrstatd_bin.stat.exists
+  tags: nut
+
+- name: Remove PowerPanel leftovers (installed outside dpkg by its post-install.sh)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/pwrstatd.service
+    - /etc/pwrstatd.conf
+    - /etc/pwrstatd.properties
+    - /etc/pwrstatd.cacrt
+    - /etc/pwrstatd.ccrt
+    - /etc/pwrstatd.ckey
+    - /etc/pwrstatd-email.sh
+    - /etc/pwrstatd-lowbatt.sh
+    - /etc/pwrstatd-powerfail.sh
+    - /etc/powerpanel
+    - /usr/local/bin/pwrstat
+  notify: daemon reload
   tags: nut
 
 - name: Install NUT (server + client)
