@@ -37,8 +37,9 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
   (`options timeout:2 attempts:2`) плюс тот же блок в живом `/etc/resolv.conf`:
   dhcpcd оставляет единственный nameserver — роутер, и транзиентный сбой его
   DNS валит резолв в CI. Раннер-контейнер читает resolv.conf при старте, поэтому
-  плейбук перезапускает его только когда API подтверждает отсутствие активных
-  задач; иначе печатает ручную команду `docker restart mash-forgejo-runner`.
+  плейбук перезапускает его только когда конфиг DNS реально изменился И API
+  подтверждает отсутствие активных задач; иначе печатает ручную команду
+  `docker restart mash-forgejo-runner`.
 - **fail2ban** — защита от брутфорса. Три jail: SSH, Nextcloud, Synapse. LAN whitelisted.
 - **UPS мониторинг (NUT)** — CyberPower BR700ELCD (в `lsusb` виден как
   `0764:0501 Cyber Power System CP1500 AVR UPS` — это название из usb-id

@@ -69,6 +69,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: nas_runner_dns_tail_result
   tags: dns-fallback
 
 - name: Add DNS fallback to the live /etc/resolv.conf
@@ -80,8 +81,13 @@
       nameserver 1.1.1.1
       nameserver 9.9.9.9
       options timeout:2 attempts:2
+  register: nas_runner_dns_live_result
   tags: dns-fallback
 
+# Рестарт нужен только когда конфиг DNS реально изменился (раннер читает
+# resolv.conf при старте); если менять нечего — не рестартим вовсе.
+# Проверка idle (ниже) остаётся предохранителем: активные CI-задачи
+# не прерываем, а откладываем ручной рестарт.
 - name: Check whether the Forgejo runner is idle
   ansible.builtin.shell: |
     set -o pipefail
@@ -100,17 +106,20 @@
 
 - name: Restart the Forgejo runner container to pick up the new resolver
   ansible.builtin.command: docker restart {{ nas_runner_container }}
-  when: nas_runner_idle.rc == 0
+  when:
+    - nas_runner_idle.rc == 0
+    - nas_runner_dns_tail_result.changed or nas_runner_dns_live_result.changed
   changed_when: true
   tags: dns-fallback
 
 - name: Report skipped runner restart
   ansible.builtin.debug:
     msg: >-
-      Runner restart skipped: could not prove the runner is idle.
-      Run manually when no CI jobs are active:
+      Runner restart skipped ({{ 'CI-задачи активны' if nas_runner_idle.rc != 0 else 'конфиг DNS не менялся' }}).
+      Если рестарт всё же нужен вручную (раннер читает resolv.conf при
+      старте), когда нет активных CI-задач:
       docker restart {{ nas_runner_container }}
-  when: nas_runner_idle.rc != 0
+  when: nas_runner_idle.rc != 0 or not (nas_runner_dns_tail_result.changed or nas_runner_dns_live_result.changed)
   tags: dns-fallback
 
 # ─── fail2ban ────────────────────────────────────────────────────────

@@ -180,6 +180,7 @@
         state: file
         suffix: .curlcfg
       register: socks5_server_curl_config
+      changed_when: false # приёмочная проверка, файл ephemeral — удаляется ниже
       tags: socks5-server
 
     - name: Write the SOCKS5 credentials into the temporary curl config
@@ -189,6 +190,7 @@
         dest: "{{ socks5_server_curl_config.path }}"
         mode: "0600"
       no_log: true
+      changed_when: false # приёмочная проверка, файл ephemeral — удаляется ниже
       tags: socks5-server
 
     - name: Check that the proxy answers through its own container port
@@ -205,6 +207,7 @@
         path: "{{ socks5_server_curl_config.path }}"
         state: absent
       when: socks5_server_curl_config.path is defined
+      changed_when: false # приёмочная проверка, файла в системе не остаётся
       tags: socks5-server
 
 - name: Fail if the SOCKS5 functional check did not return a redirect
