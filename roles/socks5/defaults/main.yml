@@ -1,0 +1,92 @@
+---
+# Безопасные дефолты роли — годятся для публичного репозитория, не
+# содержат ничьих реальных доменов/IP/портов.
+#
+# Всё, что описывает ТВОЮ инфраструктуру, переопределяется в
+# inventory/host_vars/<host>.yml — этот файл специально не публикуется.
+#
+# Роль обслуживает ОБЕ стороны SOCKS5-прокси; какая половина выполняется
+# на хосте, выбирается флагом: socks5_server_* на VPS (группа
+# proxy_servers), socks5_tunnel_* на NAS (группа nas_servers).
+
+# ─── SOCKS5 server (VPS) ─────────────────────────────────────────────
+# SOCKS5-прокси в Docker-контейнере (3proxy из stock-образа Docker Hub)
+# на VPS. Порт публикуется ТОЛЬКО на loopback хоста — наружу ничего не
+# торчит, сканеры интернета получают connection refused; потребитель —
+# SSH-туннель с NAS (см. socks5_tunnel_target ниже). По умолчанию
+# выключено — включай в host_vars proxy-хоста
+# (`socks5_server_manage: true`).
+socks5_server_manage: false
+
+# Учётка SOCKS5 (users в 3proxy.cfg, формат user:CL:password). Та же,
+# на которую ссылаются мосты в matrix-плейбуке.
+socks5_server_user: "proxy_user"
+
+# Пароль учётки. Пусто по умолчанию — тег `socks5-server` упадёт с
+# понятной ошибкой. Храни зашифрованным через ansible-vault
+# (secret_socks5_server_password), см. README.
+socks5_server_password: ""
+
+# Порт SOCKS5 (и в контейнере, и на хосте).
+socks5_server_port: 44135
+
+# Адрес публикации порта на хосте. 127.0.0.1 — loopback bind: снаружи
+# SOCKS5 недоступен, единственный потребитель — SSH-туннель с NAS.
+socks5_server_bind_ip: "127.0.0.1"
+
+# Путь к внутреннему конфигу 3proxy на хосте (монтируется в контейнер
+# read-only). Правка конфига рестартит контейнер (docker_container
+# содержимое примонтированного файла не видит).
+socks5_server_config_path: "/opt/socks5-proxy/3proxy.cfg"
+
+# Имя контейнера и образ. Тег образа пиновый: при смене тега контейнер
+# пересоздаётся (comparisons: image: strict).
+socks5_server_container_name: "socks5-proxy"
+socks5_server_image: "3proxy/3proxy:0.9.5"
+
+# Upstream DNS для 3proxy (nserver в 3proxy.cfg).
+socks5_server_dns:
+  - "1.1.1.1"
+  - "8.8.8.8"
+
+# Наследие Amnezia: legacy-контейнер удаляется при первом запуске тега
+# `socks5-server` (заменяется рольным). Файлы /opt/amnezia на хосте НЕ
+# трогаются — бэкап конфига остаётся как справочник.
+socks5_server_legacy_container_name: "amnezia-socks5proxy"
+
+# ─── SOCKS5 tunnel (NAS) ─────────────────────────────────────────────
+# Самолечащийся SSH-туннель к SOCKS5-прокси на VPS: ОДНО соединение
+# (keepalive + Restart=always), слушает на Docker-bridge gateway, чтобы
+# контейнеры (мосты Matrix) ходили в прокси напрямую. По умолчанию
+# выключено — включай в host_vars nas-хоста
+# (`socks5_tunnel_manage: true`).
+socks5_tunnel_manage: false
+
+# VPS, на котором живёт SOCKS5-прокси и доступен SSH. ОБЯЗАТЕЛЬНО задай
+# в host_vars (адрес пустой — роль упадёт с понятной ошибкой).
+socks5_tunnel_vps_host: ""
+socks5_tunnel_vps_user: "root"
+socks5_tunnel_vps_ssh_port: 22
+
+# Локальный адрес и порт туннеля. 172.21.0.1 — Docker bridge gateway,
+# поэтому контейнеры достают туннель напрямую.
+socks5_tunnel_local_address: "172.21.0.1"
+socks5_tunnel_local_port: 44135
+
+# SOCKS5-эндпоинт (на VPS), куда туннель форвардит. Должен совпадать с
+# тем, на чём слушает серверная половина роли на VPS
+# (socks5_server_bind_ip:socks5_server_port).
+socks5_tunnel_target: "127.0.0.1:44135"
+
+# SSH-ключ туннеля. Генерируется при первом запуске, его публичная часть
+# добавляется в authorized_keys на VPS с опциями restrict,port-forwarding
+# (ключ годится только для форвардинга портов, не для команд).
+socks5_tunnel_key_path: "/root/.ssh/id_ed25519_socks5_tunnel"
+
+# Имя systemd-юнита туннеля. Потребители (мосты в matrix playbook)
+# ссылаются на него через systemd_required_services_list_custom.
+socks5_tunnel_unit_name: "matrix-socks5-tunnel.service"
+
+# Ручной юнит туннеля, если был настроен руками, — при первом запуске
+# останавливается, выключается и удаляется (заменяется ролью).
+socks5_tunnel_legacy_unit_path: "/etc/systemd/system/amnezia-socks5-tunnel.service"

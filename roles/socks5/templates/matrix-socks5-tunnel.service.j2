@@ -1,5 +1,5 @@
 #jinja2: lstrip_blocks: True
-# Managed by nas-host ansible role. Правки руками будут перезаписаны.
+# Managed by socks5 ansible role. Правки руками будут перезаписаны.
 [Unit]
 Description=SOCKS5 SSH tunnel (single-connection forward to the SOCKS5 proxy on the VPS)
 After=network-online.target docker.service
@@ -12,12 +12,12 @@ ExecStart=/usr/bin/ssh -N \
 		-o ServerAliveInterval=30 \
 		-o ServerAliveCountMax=3 \
 		-o StrictHostKeyChecking=accept-new \
-		-i {{ nas_socks5_tunnel_key_path }} \
-		-L {{ nas_socks5_tunnel_local_address }}:{{ nas_socks5_tunnel_local_port }}:{{ nas_socks5_tunnel_target }} \
-{% if nas_socks5_tunnel_vps_ssh_port != 22 %}
-		-p {{ nas_socks5_tunnel_vps_ssh_port }} \
+		-i {{ socks5_tunnel_key_path }} \
+		-L {{ socks5_tunnel_local_address }}:{{ socks5_tunnel_local_port }}:{{ socks5_tunnel_target }} \
+{% if socks5_tunnel_vps_ssh_port != 22 %}
+		-p {{ socks5_tunnel_vps_ssh_port }} \
 {% endif %}
-		{{ nas_socks5_tunnel_vps_user }}@{{ nas_socks5_tunnel_vps_host }}
+		{{ socks5_tunnel_vps_user }}@{{ socks5_tunnel_vps_host }}
 
 # Туннель — единственное соединение, несущее весь проксируемый трафик,
 # поэтому рестартуем его агрессивно при любой смерти (упавший форвардинг,

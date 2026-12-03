@@ -2,10 +2,9 @@
 default:
     @{{ just_executable() }} --list --justfile {{ justfile() }}
 
-# Applies all host configuration (Docker DNS, sysctl, /etc/hosts, fallback DNS, fail2ban, nut, socks5 tunnel)
+# Applies all host configuration (VPS SOCKS5 server, Docker DNS, sysctl, /etc/hosts, fallback DNS, fail2ban, nut, socks5 tunnel)
 install-all *extra_args:
     ansible-playbook -i inventory/hosts playbook.yml {{ extra_args }}
-
 # Alias for install-all — nas-host has no separate setup/install stages, unlike mash-playbook/mdad
 setup-all *extra_args: (install-all extra_args)
 
@@ -35,5 +34,11 @@ fail2ban *extra_args: (run-tags "fail2ban" extra_args)
 # Configures UPS monitoring via NUT (also purges the legacy PowerPanel/pwrstatd — they cannot share the USB device)
 nut *extra_args: (run-tags "nut" extra_args)
 
-# Sets up the self-healing SSH tunnel to the SOCKS5 proxy on the VPS (used by the Matrix bridges) — see README
+# Sets up the self-healing SSH tunnel NAS->VPS to the socks5-proxy container (used by the Matrix bridges) — see README
 socks5-tunnel *extra_args: (run-tags "socks5-tunnel" extra_args)
+
+# Self-provisions the SOCKS5 proxy server on the VPS (Docker + 3proxy container, loopback-only port, retires the legacy Amnezia container) — see README
+socks5-server *extra_args: (run-tags "socks5-server" extra_args)
+
+# Both halves of the socks5 role in one go: server on the VPS + tunnel on the NAS (each host skips its disabled half) — see README
+socks5 *extra_args: (run-tags "socks5-tunnel,socks5-server" extra_args)

@@ -1,0 +1,220 @@
+---
+# SOCKS5-сервер на VPS (серверная половина роли socks5; туннельная — в
+# tasks/tunnel.yml): плейбук сам разворачивает прокси, чтобы смена
+# сервера (rotation) сводилась к правке DNS + запуску плейбука, без
+# ручных команд. Контейнер 3proxy из stock-образа Docker Hub (внешний
+# конфиг образа делает `chroot /usr/local/3proxy 65535 65535` и
+# инклюдит наш файл как /conf/3proxy.cfg), порт публикуется ТОЛЬКО на
+# 127.0.0.1 — наружу ничего не торчит, сканеры интернета получают
+# connection refused. Потребитель — туннель с NAS (socks5-tunnel),
+# который форвардит 172.21.0.1:44135 -> 127.0.0.1:44135 на VPS.
+#
+# Пароль в host_vars ссылается на secret_socks5_server_password
+# (ansible-vault) и ДОЛЖЕН совпадать с паролем мостов в matrix-плейбуке
+# (secret_matrix_bridge_socks5_password).
+#
+# Legacy: контейнер amnezia-socks5proxy (ручная настройка через
+# Amnezia-приложение) удаляется идемпотентно. Файлы /opt/amnezia на
+# хосте НЕ трогаем — бэкап конфига остаётся как справочник.
+
+# ─── Fail fast: обязательные переменные ──────────────────────────────
+- name: Fail if the SOCKS5 password is not configured
+  ansible.builtin.fail:
+    msg: >-
+      socks5_server_password пуст. Задай пароль в
+      inventory/host_vars/proxy/vars.yml (secret_socks5_server_password
+      из ansible-vault, он же secret_matrix_bridge_socks5_password в
+      matrix-плейбуке), либо выключи фичу (socks5_server_manage: false).
+  when: socks5_server_password | length == 0
+  tags: socks5-server
+
+# ─── Docker (свежий сервер может быть без него) ──────────────────────
+# Ставим только если docker реально отсутствует — если сервер уже с
+# Docker'ом (или им управляет другой инструмент), ничего не меняем.
+- name: Check whether docker is already installed
+  ansible.builtin.command:
+    cmd: command -v docker
+  register: socks5_server_docker_check
+  failed_when: false
+  changed_when: false
+  tags: socks5-server
+
+- name: Fail if docker is missing on an unsupported distro
+  ansible.builtin.fail:
+    msg: >-
+      Docker отсутствует, а дистрибутив {{ ansible_facts['distribution'] }}
+      не поддерживается фичей socks5-server (ждём Debian/Ubuntu — тогда
+      ставим docker.io через apt). Установи Docker руками или добавь
+      поддержку своего дистрибутива в tasks/socks5-server.yml.
+  when:
+    - socks5_server_docker_check.rc != 0
+    - ansible_facts['os_family'] != "Debian"
+  tags: socks5-server
+
+- name: Install docker.io (fresh server without Docker)
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when:
+    - socks5_server_docker_check.rc != 0
+    - ansible_facts['os_family'] == "Debian"
+  tags: socks5-server
+
+- name: Ensure the docker service is enabled and running
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+  when: socks5_server_docker_check.rc != 0
+  tags: socks5-server
+
+# community.docker.docker_container ходит в Docker через Python SDK.
+# Ставим из apt, если SDK ещё нет.
+- name: Check whether the Docker SDK for Python is available
+  ansible.builtin.command:
+    cmd: python3 -c "import docker"
+  register: socks5_server_docker_sdk_check
+  failed_when: false
+  changed_when: false
+  tags: socks5-server
+
+- name: Install python3-docker (needed by community.docker.docker_container)
+  ansible.builtin.apt:
+    name: python3-docker
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: socks5_server_docker_sdk_check.rc != 0
+  tags: socks5-server
+
+# ─── Конфиг 3proxy ───────────────────────────────────────────────────
+# Владелец 65535:65535 — непривилегированный юзер внутри контейнера
+# (образ chroot'ится под ним), 0440 — читать может только он и root.
+- name: Ensure the SOCKS5 proxy config directory exists
+  ansible.builtin.file:
+    path: "{{ socks5_server_config_path | dirname }}"
+    state: directory
+    mode: "0755"
+  tags: socks5-server
+
+- name: Render the inner 3proxy config
+  ansible.builtin.template:
+    src: 3proxy.cfg.j2
+    dest: "{{ socks5_server_config_path }}"
+    owner: 65535
+    group: 65535
+    mode: "0440"
+  register: socks5_server_config_result
+  no_log: true # пароль внутри конфига — не печатаем diff в лог
+  tags: socks5-server
+
+# ─── Legacy: контейнер от Amnezia-приложения ─────────────────────────
+# Отдаём порт 44135, поэтому убираем ДО запуска своего контейнера.
+# Отсутствие контейнера — не ошибка. Файлы /opt/amnezia остааются на
+# хосте (бэкап конфига — справочник, хост их не занимает).
+- name: Ensure the legacy Amnezia SOCKS5 container is removed
+  community.docker.docker_container:
+    name: "{{ socks5_server_legacy_container_name }}"
+    state: absent
+  when: not ansible_check_mode
+  tags: socks5-server
+
+# ─── Контейнер socks5-proxy ──────────────────────────────────────────
+# Stock-образ 3proxy: свой CMD (/bin/3proxy /etc/3proxy/3proxy.cfg) не
+# трогаем — внешний конфиг образа сам chroot'ится и инклюдит наш файл.
+# Сравнения strict по портам/маунтам/образу: дрейф конфигурации
+# (в т.ч. сменённый тег образа) пересоздаёт контейнер.
+- name: Ensure the SOCKS5 proxy container is running
+  community.docker.docker_container:
+    name: "{{ socks5_server_container_name }}"
+    image: "{{ socks5_server_image }}"
+    pull: missing
+    state: started
+    restart_policy: always
+    published_ports:
+      - "{{ socks5_server_bind_ip }}:{{ socks5_server_port }}:{{ socks5_server_port }}"
+    volumes:
+      - "{{ socks5_server_config_path }}:/usr/local/3proxy/conf/3proxy.cfg:ro"
+    comparisons:
+      image: strict
+      published_ports: strict
+      volumes: strict
+  when: not ansible_check_mode
+  tags: socks5-server
+
+# docker_container сравнивает только спеку маунтов, не содержимое
+# файла внутри неё — при смене конфига рестартуем контейнер сами.
+- name: Restart the SOCKS5 proxy container to apply the new config
+  community.docker.docker_container:
+    name: "{{ socks5_server_container_name }}"
+    state: started
+    restart: true
+  when:
+    - not ansible_check_mode
+    - socks5_server_config_result.changed
+  tags: socks5-server
+
+# ─── Приёмочные проверки (в check mode пропускаем) ───────────────────
+- name: Check that the SOCKS5 port is listening on the loopback only
+  ansible.builtin.command:
+    cmd: "ss -tlnp sport = :{{ socks5_server_port }}"
+  register: socks5_server_listener
+  until: "(socks5_server_bind_ip ~ ':' ~ (socks5_server_port | string)) in socks5_server_listener.stdout"
+  retries: 5
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-server
+
+# Функциональная проверка: curl через СОБСТВЕННЫЙ порт контейнера с
+# кредами. Пароль кладём во временный конфиг curl (-K), а не в
+# командную строку: нет ни попадания в ps, ни в логи ansible. Креды
+# netrc для SOCKS5 curl не берёт — только конфиг-файл.
+- name: Run the SOCKS5 functional check
+  when: not ansible_check_mode
+  block:
+    - name: Create a temporary curl config for the SOCKS5 check
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .curlcfg
+      register: socks5_server_curl_config
+      tags: socks5-server
+
+    - name: Write the SOCKS5 credentials into the temporary curl config
+      ansible.builtin.copy:
+        content: |
+          socks5-hostname = "{{ socks5_server_user }}:{{ socks5_server_password }}@{{ socks5_server_bind_ip }}:{{ socks5_server_port }}"
+        dest: "{{ socks5_server_curl_config.path }}"
+        mode: "0600"
+      no_log: true
+      tags: socks5-server
+
+    - name: Check that the proxy answers through its own container port
+      ansible.builtin.command:
+        cmd: >-
+          curl -sS --max-time 15 -K {{ socks5_server_curl_config.path }}
+          https://debian.org/ -o /dev/null -sw '%{http_code}'
+      register: socks5_server_functional_check
+      changed_when: false
+      tags: socks5-server
+  always:
+    - name: Remove the temporary curl config with the credentials
+      ansible.builtin.file:
+        path: "{{ socks5_server_curl_config.path }}"
+        state: absent
+      when: socks5_server_curl_config.path is defined
+      tags: socks5-server
+
+- name: Fail if the SOCKS5 functional check did not return a redirect
+  ansible.builtin.fail:
+    msg: >-
+      SOCKS5-проверка через {{ socks5_server_bind_ip }}:{{ socks5_server_port }}
+      не прошла: ожидался HTTP 3xx, получено
+      "{{ socks5_server_functional_check.stdout | default('нет ответа') }}".
+      Смотри docker logs {{ socks5_server_container_name }}.
+  when:
+    - not ansible_check_mode
+    - socks5_server_functional_check.stdout | default('') is not match('3\d\d')
+  tags: socks5-server

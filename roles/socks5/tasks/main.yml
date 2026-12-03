@@ -1,0 +1,19 @@
+---
+# Роль socks5 обслуживает ОБЕ стороны SOCKS5-прокси, каждая включается
+# своим флагом в host_vars соответствующего хоста:
+#   - сервер (3proxy в контейнере socks5-proxy) на VPS —
+#     socks5_server_manage (группа proxy_servers);
+#   - SSH-туннель NAS->VPS — socks5_tunnel_manage (группа nas_servers).
+# Плейбук вешает роль на оба плея, на каждом хосте выполняется только
+# включённая половина. Теги `socks5-server` / `socks5-tunnel` — точечный
+# запуск каждой стороны.
+
+- name: Include SOCKS5 server tasks
+  ansible.builtin.include_tasks: server.yml
+  when: socks5_server_manage
+  tags: socks5-server
+
+- name: Include SOCKS5 tunnel tasks
+  ansible.builtin.include_tasks: tunnel.yml
+  when: socks5_tunnel_manage
+  tags: socks5-tunnel

@@ -1,0 +1,7 @@
+---
+# systemd daemon-reload — tunnel.yml ставит/удаляет юнит туннеля.
+# Тот же handler остаётся и в nas-host (nut.yml тоже им пользуется).
+
+- name: daemon reload
+  ansible.builtin.systemd:
+    daemon_reload: true

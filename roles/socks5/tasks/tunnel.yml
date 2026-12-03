@@ -1,5 +1,6 @@
 ---
-# Самолечащийся SSH-туннель к SOCKS5-прокси на VPS. ОДНО соединение
+# Самолечащийся SSH-туннель к SOCKS5-прокси на VPS (серверная половина
+# этой же роли — контейнер socks5-proxy, см. server.yml). ОДНО соединение
 # NAS<->VPS (keepalive + Restart=always) вместо многих прямых: edge
 # хостера режет/молча роняет долгоживущие прямые соединения, а туннель
 # при обрыве сам перезапускается. Слушает на Docker bridge gateway
@@ -9,18 +10,18 @@
 - name: Fail if the VPS host is not configured
   ansible.builtin.fail:
     msg: >-
-      nas_socks5_tunnel_vps_host пуст. Задай адрес VPS в
-      inventory/host_vars/nas/vars.yml (nas_socks5_tunnel_manage: true +
-      nas_socks5_tunnel_vps_host: "<хост или IP>"), либо выключи фичу
-      (nas_socks5_tunnel_manage: false).
-  when: nas_socks5_tunnel_vps_host | length == 0
+      socks5_tunnel_vps_host пуст. Задай адрес VPS в
+      inventory/host_vars/nas/vars.yml (socks5_tunnel_manage: true +
+      socks5_tunnel_vps_host: "<хост или IP>"), либо выключи фичу
+      (socks5_tunnel_manage: false).
+  when: socks5_tunnel_vps_host | length == 0
   tags: socks5-tunnel
 
 # SSH-ключ туннеля лежит на NAS. Каталог на свежей машине может
 # отсутствовать — создаём.
 - name: Ensure the directory holding the tunnel key exists
   ansible.builtin.file:
-    path: "{{ nas_socks5_tunnel_key_path | dirname }}"
+    path: "{{ socks5_tunnel_key_path | dirname }}"
     state: directory
     mode: "0700"
   tags: socks5-tunnel
@@ -30,20 +31,20 @@
 # VPS ключ не меняется.
 - name: Ensure the tunnel SSH key exists (generated on first run)
   ansible.builtin.command:
-    cmd: "ssh-keygen -t ed25519 -f {{ nas_socks5_tunnel_key_path }} -N '' -C socks5-tunnel@nas"
+    cmd: "ssh-keygen -t ed25519 -f {{ socks5_tunnel_key_path }} -N '' -C socks5-tunnel@nas"
   args:
-    creates: "{{ nas_socks5_tunnel_key_path }}"
+    creates: "{{ socks5_tunnel_key_path }}"
   tags: socks5-tunnel
 
 - name: Read the tunnel public key
   ansible.builtin.slurp:
-    src: "{{ nas_socks5_tunnel_key_path }}.pub"
-  register: nas_socks5_tunnel_public_key_slurp
+    src: "{{ socks5_tunnel_key_path }}.pub"
+  register: socks5_tunnel_public_key_slurp
   tags: socks5-tunnel
 
-- name: Set nas_socks5_tunnel_public_key
+- name: Set socks5_tunnel_public_key
   ansible.builtin.set_fact:
-    nas_socks5_tunnel_public_key: "{{ (nas_socks5_tunnel_public_key_slurp['content'] | b64decode) | trim }}"
+    socks5_tunnel_public_key: "{{ (socks5_tunnel_public_key_slurp['content'] | b64decode) | trim }}"
   tags: socks5-tunnel
 
 # Выполняется на управляющей машине (delegate_to: localhost), а не на NAS.
@@ -53,12 +54,12 @@
 # управляющей машине — поэтому become: false (умышленно НЕ от root).
 # Идемпотентно через `grep -qF`; BatchMode=yes валит задачу с ошибкой,
 # если ключа нет, вместо зависания на запрос пароля.
-# Ходим по имени nas_socks5_tunnel_vps_host: управляющая машина резолвит
+# Ходим по имени socks5_tunnel_vps_host: управляющая машина резолвит
 # зону lightnode.ru через роутер (см. README, настройка systemd-resolved).
 - name: Ensure the tunnel key is authorized on the VPS (restrict,port-forwarding)
   ansible.builtin.shell:
     cmd: |
-      ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p {{ nas_socks5_tunnel_vps_ssh_port }} {{ nas_socks5_tunnel_vps_user }}@{{ nas_socks5_tunnel_vps_host }} 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qF "{{ nas_socks5_tunnel_public_key }}" ~/.ssh/authorized_keys 2>/dev/null || echo "restrict,port-forwarding {{ nas_socks5_tunnel_public_key }}" >> ~/.ssh/authorized_keys'
+      ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p {{ socks5_tunnel_vps_ssh_port }} {{ socks5_tunnel_vps_user }}@{{ socks5_tunnel_vps_host }} 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qF "{{ socks5_tunnel_public_key }}" ~/.ssh/authorized_keys 2>/dev/null || echo "restrict,port-forwarding {{ socks5_tunnel_public_key }}" >> ~/.ssh/authorized_keys'
     executable: /bin/bash
   delegate_to: localhost
   become: false
@@ -71,7 +72,7 @@
 - name: Check whether ufw is installed
   ansible.builtin.command:
     cmd: command -v ufw
-  register: nas_socks5_tunnel_ufw_check
+  register: socks5_tunnel_ufw_check
   failed_when: false
   changed_when: false
   tags: socks5-tunnel
@@ -79,17 +80,17 @@
 - name: Check the existing ufw rules
   ansible.builtin.command:
     cmd: ufw status
-  register: nas_socks5_tunnel_ufw_status
+  register: socks5_tunnel_ufw_status
   changed_when: false
-  when: nas_socks5_tunnel_ufw_check.rc == 0
+  when: socks5_tunnel_ufw_check.rc == 0
   tags: socks5-tunnel
 
 - name: Ensure ufw allows Docker containers to reach the tunnel listener
   ansible.builtin.command:
-    cmd: "ufw allow from 172.21.0.0/16 to any port {{ nas_socks5_tunnel_local_port }} proto tcp comment 'matrix-socks5-tunnel'"
+    cmd: "ufw allow from 172.21.0.0/16 to any port {{ socks5_tunnel_local_port }} proto tcp comment 'matrix-socks5-tunnel'"
   when:
-    - nas_socks5_tunnel_ufw_check.rc == 0
-    - (nas_socks5_tunnel_local_port | string) not in nas_socks5_tunnel_ufw_status.stdout
+    - socks5_tunnel_ufw_check.rc == 0
+    - (socks5_tunnel_local_port | string) not in socks5_tunnel_ufw_status.stdout
   changed_when: true
   tags: socks5-tunnel
 
@@ -97,35 +98,35 @@
 # останавливаем, выключаем, удаляем файл.
 - name: Check for the legacy manual tunnel unit
   ansible.builtin.stat:
-    path: "{{ nas_socks5_tunnel_legacy_unit_path }}"
-  register: nas_socks5_tunnel_legacy_unit_stat
+    path: "{{ socks5_tunnel_legacy_unit_path }}"
+  register: socks5_tunnel_legacy_unit_stat
   tags: socks5-tunnel
 
 - name: Ensure the legacy manual tunnel service is stopped and disabled
   ansible.builtin.systemd:
-    name: "{{ nas_socks5_tunnel_legacy_unit_path | basename | splitext | first }}"
+    name: "{{ socks5_tunnel_legacy_unit_path | basename | splitext | first }}"
     state: stopped
     enabled: false
-  when: nas_socks5_tunnel_legacy_unit_stat.stat.exists
+  when: socks5_tunnel_legacy_unit_stat.stat.exists
   tags: socks5-tunnel
 
 - name: Ensure the legacy manual tunnel unit file is removed
   ansible.builtin.file:
-    path: "{{ nas_socks5_tunnel_legacy_unit_path }}"
+    path: "{{ socks5_tunnel_legacy_unit_path }}"
     state: absent
-  when: nas_socks5_tunnel_legacy_unit_stat.stat.exists
+  when: socks5_tunnel_legacy_unit_stat.stat.exists
   notify: daemon reload
   tags: socks5-tunnel
 
 - name: Ensure the tunnel systemd unit is installed
   ansible.builtin.template:
     src: matrix-socks5-tunnel.service.j2
-    dest: /etc/systemd/system/{{ nas_socks5_tunnel_unit_name }}
+    dest: /etc/systemd/system/{{ socks5_tunnel_unit_name }}
     owner: root
     group: root
     mode: "0644"
   notify: daemon reload
-  register: nas_socks5_tunnel_unit_result
+  register: socks5_tunnel_unit_result
   tags: socks5-tunnel
 
 # Handler сработает в конце плея, но рестарт (см. ниже) должен идти уже
@@ -136,8 +137,8 @@
 
 - name: Ensure the tunnel service is enabled and (re)started
   ansible.builtin.systemd:
-    name: "{{ nas_socks5_tunnel_unit_name }}"
-    state: "{{ 'restarted' if nas_socks5_tunnel_unit_result.changed else 'started' }}"
+    name: "{{ socks5_tunnel_unit_name }}"
+    state: "{{ 'restarted' if socks5_tunnel_unit_result.changed else 'started' }}"
     enabled: true
   tags: socks5-tunnel
 
@@ -146,9 +147,9 @@
 # В check mode команды не исполняются — проверки пропускаем.
 - name: Check that the tunnel service is active
   ansible.builtin.command: # noqa command-instead-of-module - needs retries/until for the startup race
-    cmd: "systemctl is-active {{ nas_socks5_tunnel_unit_name }}"
-  register: nas_socks5_tunnel_service_active
-  until: nas_socks5_tunnel_service_active.stdout == 'active'
+    cmd: "systemctl is-active {{ socks5_tunnel_unit_name }}"
+  register: socks5_tunnel_service_active
+  until: socks5_tunnel_service_active.stdout == 'active'
   retries: 5
   delay: 3
   changed_when: false
@@ -157,9 +158,9 @@
 
 - name: Check that the tunnel is listening (listener on the local address)
   ansible.builtin.command:
-    cmd: "ss -tlnp sport = :{{ nas_socks5_tunnel_local_port }}"
-  register: nas_socks5_tunnel_listener
-  until: "(nas_socks5_tunnel_local_address ~ ':' ~ (nas_socks5_tunnel_local_port | string)) in nas_socks5_tunnel_listener.stdout"
+    cmd: "ss -tlnp sport = :{{ socks5_tunnel_local_port }}"
+  register: socks5_tunnel_listener
+  until: "(socks5_tunnel_local_address ~ ':' ~ (socks5_tunnel_local_port | string)) in socks5_tunnel_listener.stdout"
   retries: 5
   delay: 3
   changed_when: false

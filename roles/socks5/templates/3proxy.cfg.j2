@@ -1,0 +1,18 @@
+#jinja2: lstrip_blocks: True
+# Managed by socks5 ansible role. Правки руками будут перезаписаны.
+#
+# Внутренний конфиг 3proxy. Внешний конфиг stock-образа
+# (socks5_server_image) делает `chroot /usr/local/3proxy 65535 65535`
+# и инклюдит этот файл как /conf/3proxy.cfg, поэтому владелец на хосте —
+# 65535:65535, а путь socks5 `-p{{ socks5_server_port }}` совпадает с
+# публикацией порта контейнера на {{ socks5_server_bind_ip }}.
+{% for dns_server in socks5_server_dns %}
+nserver {{ dns_server }}
+{% endfor %}
+nscache 65536
+timeouts 1 5 30 60 180 1800 15 60
+users {{ socks5_server_user }}:CL:{{ socks5_server_password }}
+log
+auth strong
+allow {{ socks5_server_user }}
+socks -p{{ socks5_server_port }}

@@ -1,9 +1,23 @@
 ---
-# Хостовые настройки NAS. НЕ трогает Docker-контейнеры MASH/MDAD — те
-# ставятся своими плейбуками. Здесь только уровень ОС: Docker daemon,
-# sysctl, /etc/hosts.
+# Хостовые настройки: NAS и VPS с SOCKS5-прокси. НЕ трогает
+# Docker-контейнеры MASH/MDAD — те ставятся своими плейбуками.
 #
-# Что делает:
+# Роли:
+#   - nas-host — уровень ОС на NAS: Docker daemon, sysctl, /etc/hosts,
+#     fallback DNS, fail2ban, UPS (NUT).
+#   - socks5 — SOCKS5 на ОБЕИХ сторонах, каждая включается своим
+#     флагом в host_vars: серверная половина (socks5_server_manage)
+#     на VPS, туннельная (socks5_tunnel_manage) на NAS.
+#
+# Плеи идут в порядке зависимости:
+#   1. proxy_servers — VPS с SOCKS5: Docker (если нет), конфиг 3proxy,
+#      контейнер socks5-proxy (порт только на 127.0.0.1), удаление
+#      legacy amnezia-контейнера. Готов ДО того, как NAS поднимет
+#      туннель к нему.
+#   2. nas_servers — NAS: уровень ОС (nas-host) + ssh-туннель к прокси
+#      (socks5, socks5_tunnel_manage) и прочие хостовые настройки.
+#
+# Что делает nas-host:
 #   - /etc/docker/daemon.json — фиксирует upstream DNS для контейнеров
 #     (лечит "server misbehaving" после перезагрузки)
 #   - /etc/sysctl.d/99-livekit.conf — UDP-буферы 16MB для Element Call
@@ -20,8 +34,15 @@
 #   ansible-playbook -i inventory/hosts playbook.yml --check   # dry-run
 #   ansible-playbook -i inventory/hosts playbook.yml --tags docker-dns
 
+- name: Proxy server SOCKS5 configuration
+  hosts: proxy_servers
+  gather_facts: true
+  roles:
+    - socks5 # серверная половина, включается socks5_server_manage
+
 - name: NAS host configuration
   hosts: nas_servers
   gather_facts: true
   roles:
     - nas-host
+    - socks5 # туннельная половина, включается socks5_tunnel_manage
