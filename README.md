@@ -401,6 +401,9 @@ journalctl -t nut
 # ONBATT — UPS переключался на батарею, LOWBATT — низкий заряд,
 # COMMBAD/COMMOK — потеря/восстановление связи с UPS
 
+# Снапшоты состояния UPS (tag nut-status, каждые 30 с):
+journalctl -t nut-status
+
 # SOCKS5 tunnel:
 ss -tlnp sport = :44135
 # должен быть LISTEN на 172.21.0.1:44135
@@ -451,7 +454,10 @@ ss -tlnp sport = :44135
 - `nas_nut_manage` — включить мониторинг UPS через NUT (по умолчанию `false`)
 - `nas_nut_ups_name` — имя UPS в `/etc/nut/ups.conf` (`cyberpower`; обращение `upsc <имя>@localhost`)
 - `nas_nut_vendorid` / `nas_nut_productid` — USB VID:PID UPS (`0764`/`0501`)
-- `nas_nut_pollinterval` — период опроса драйвера, сек (`15`)
+- `nas_nut_pollinterval` — период быстрого цикла опроса драйвера, сек (`5`; CyberPower `0764:0501` отказывает быстрым USB-запросам — классовый баг, nut#3808)
+- `nas_nut_pollonly` — только polling, без USB Interrupt In (`true`; снижает агрессивность опроса)
+- `nas_nut_pollfreq` — период полного опроса всех переменных, сек (`30`; обычно несколько × `pollinterval`)
+- `nas_nut_maxretry` — число попыток запуска драйвера до отказа (`3`; глобальная опция upsdrvctl, NUT 2.8.1 отвергает её внутри секции драйвера)
 - `nas_nut_offdelay` / `nas_nut_ondelay` — задержка отключения/включения выходных розеток UPS при shutdown, сек (`120`/`180`; `ondelay` должен быть больше `offdelay`, иначе UPS не включится обратно)
 - `nas_nut_upsmon_password` — пароль пользователя upsmon для upsd (в host_vars ссылается на `secret_nas_nut_upsmon_password` из ansible-vault, см. «Секреты» выше)
 - `nas_nut_ntfy_url` — URL ntfy-топика для уведомлений о событиях UPS (пусто — не пушить, в journald пишется всегда)
