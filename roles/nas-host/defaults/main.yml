@@ -88,6 +88,18 @@ nas_nut_battery_runtime_low: 300
 # (secret_nas_nut_upsmon_password), см. README.
 nas_nut_upsmon_password: ""
 
+# Пользователь upsd `admin` с правами на instant commands — нужен для
+# ручных проверок UPS (upscmd test.battery.* и т.п.). Пусто — блок admin
+# в /etc/nut/upsd.users не рендерится. Храни зашифрованным через
+# ansible-vault (secret_nas_nut_admin_password), см. README.
+nas_nut_admin_password: ""
+
+# Периодический снапшот UPS в journald (tag nut-status): upsmon пишет
+# только события, а короткий провал питания (1–2 сек ONBATT) иначе
+# остаётся незамеченным. Таймер вызывает nut-status-log каждые N секунд.
+nas_nut_status_log_manage: true
+nas_nut_status_log_interval: "30s"
+
 # Опциональный ntfy-пуш при критических событиях UPS (on battery /
 # low battery / comm lost). Лог в journald пишется всегда. Учётные
 # данные берутся из netrc (nas_nut_ntfy_netrc_file). Пусто — не пушить.

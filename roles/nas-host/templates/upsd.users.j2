@@ -6,3 +6,10 @@
 [upsmon]
     password = {{ nas_nut_upsmon_password }}
     upsmon master
+{% if nas_nut_admin_password | length > 0 %}
+# Ручные проверки UPS (upscmd): test.battery.*, beeper.*, load.*.
+[admin]
+    password = {{ nas_nut_admin_password }}
+    actions = SET FSD
+    instcmds = ALL
+{% endif %}

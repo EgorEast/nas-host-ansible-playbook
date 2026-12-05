@@ -1,0 +1,11 @@
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+[Unit]
+Description=Log a UPS status snapshot to journald
+After=nut-server.service
+Wants=nut-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nut-status-log

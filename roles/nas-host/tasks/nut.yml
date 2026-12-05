@@ -222,3 +222,47 @@
     enabled: true
     state: started
   tags: nut
+
+# ─── Периодический снапшот статуса UPS ───────────────────────────────
+# upsmon уведомляет только о переходах, поэтому короткий провал питания
+# (1–2 сек ONBATT) может не оставить события. Таймер раз в 30 секунд
+# пишет в journald (tag nut-status) ключевые переменные upsc — рядом с
+# событиями появляется непрерывная временная линия, а «UPS status query
+# failed» прямо указывает на COMMBAD/отвалившийся драйвер.
+
+- name: Install the periodic UPS status logging script
+  ansible.builtin.template:
+    src: nut-status-log.sh.j2
+    dest: /usr/local/bin/nut-status-log
+    owner: root
+    group: root
+    mode: "0755"
+  when: nas_nut_status_log_manage | bool
+  notify: restart nut-status timer
+  tags: nut
+
+- name: Configure the nut-status systemd units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: nut-status.service.j2, dest: /etc/systemd/system/nut-status.service }
+    - { src: nut-status.timer.j2, dest: /etc/systemd/system/nut-status.timer }
+  when: nas_nut_status_log_manage | bool
+  notify: restart nut-status timer
+  tags: nut
+
+- name: Enable and start the UPS status timer
+  ansible.builtin.systemd:
+    name: nut-status.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when:
+    - nas_nut_status_log_manage | bool
+    # В check-режиме юниты ещё не записаны на диск — systemd о них не знает.
+    - not ansible_check_mode
+  tags: nut

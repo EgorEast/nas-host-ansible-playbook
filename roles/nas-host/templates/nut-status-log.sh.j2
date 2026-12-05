@@ -1,0 +1,31 @@
+#!/bin/sh
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+# Периодический снапшот состояния UPS в journald (tag nut-status).
+# upsmon уведомляет только о событиях, поэтому короткий провал питания
+# (1–2 сек ONBATT) может не попасть в журнал. Таймер nut-status.timer
+# вызывает этот скрипт каждые {{ nas_nut_status_log_interval }}, чтобы
+# рядом с событиями всегда была видна временная линия статуса.
+
+set -u
+
+UPS="{{ nas_nut_ups_name }}@localhost"
+
+# Недоступный upsd/драйвер — сам по себе улика (COMMBAD): фиксируем.
+if ! status_output=$(upsc "$UPS" 2>&1); then
+    logger -t nut-status "UPS status query failed"
+    exit 0
+fi
+
+snapshot=$(printf '%s\n' "$status_output" \
+    | grep -E '^(ups\.status|battery\.charge|battery\.runtime|input\.voltage|output\.voltage|input\.frequency|ups\.load):' \
+    | sed -e 's/: /=/' \
+    | paste -sd ' ' -)
+
+if [ -z "$snapshot" ]; then
+    logger -t nut-status "UPS status query returned no key variables"
+    exit 0
+fi
+
+logger -t nut-status "$snapshot"

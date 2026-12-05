@@ -1,0 +1,14 @@
+#
+# Managed by ansible (nas-host role, tag nut). Local edits will be overwritten.
+#
+[Unit]
+Description=Periodic UPS status snapshot
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec={{ nas_nut_status_log_interval }}
+AccuracySec=5s
+Unit=nut-status.service
+
+[Install]
+WantedBy=timers.target

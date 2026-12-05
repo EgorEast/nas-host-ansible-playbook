@@ -46,6 +46,13 @@
     name: nut-monitor
     state: restarted
 
+- name: restart nut-status timer
+  ansible.builtin.systemd:
+    name: nut-status.timer
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode
+
 - name: daemon reload
   ansible.builtin.systemd:
     daemon_reload: true
