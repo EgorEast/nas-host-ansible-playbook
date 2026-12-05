@@ -67,8 +67,18 @@ nas_nut_ups_name: "cyberpower"
 nas_nut_vendorid: "0764"
 nas_nut_productid: "0501"
 
-# Период опроса драйвера, сек
-nas_nut_pollinterval: 15
+# Опрос USB-драйвера. CyberPower 0764:0501 отказывает быстрым USB-запросам
+# (классовый баг, nut#3808), поэтому Interrupt In отключён (pollonly), а
+# интервалы заданы рекомендованными сообществом значениями.
+#
+# Период быстрого цикла опроса, сек
+nas_nut_pollinterval: 5
+# Только polling, без USB Interrupt In
+nas_nut_pollonly: true
+# Период полного опроса всех переменных, сек (обычно несколько × pollinterval)
+nas_nut_pollfreq: 30
+# Число попыток запуска драйвера до отказа (глобальная опция upsdrvctl)
+nas_nut_maxretry: 3
 # Задержка отключения/включения выходных розеток UPS при shutdown, сек
 # (ondelay ДОЛЖЕН быть больше offdelay — иначе UPS не включится обратно)
 nas_nut_offdelay: 120

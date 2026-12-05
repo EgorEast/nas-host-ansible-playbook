@@ -6,12 +6,26 @@
 # CyberPower UPS (USB HID, {{ nas_nut_vendorid }}:{{ nas_nut_productid }}).
 # offdelay/ondelay — задержки включения/отключения выходных розеток при
 # shutdown; ondelay ДОЛЖЕН быть больше offdelay.
+#
+# Глобальные опции upsdrvctl (до первой секции — драйверу не передаются):
+# maxretry — сколько раз пытаться запустить драйвер при сбое (NUT 2.8.1
+# отвергает maxretry внутри секции как неизвестную переменную драйвера).
+maxretry = {{ nas_nut_maxretry }}
 [{{ nas_nut_ups_name }}]
     driver = usbhid-ups
     port = auto
     vendorid = {{ nas_nut_vendorid }}
     productid = {{ nas_nut_productid }}
+    # Классовый баг 0764:0501 — устройство отказывает быстрым USB-запросам
+    # (nut#3808); pollonly снижает агрессивность опроса, отключая
+    # USB Interrupt In. Флаг NUT задаётся без значения: testvar проверяет
+    # только наличие ключа, поэтому `pollonly = false` всё равно включил бы
+    # его — управляем наличием строки, а не значением.
+{% if nas_nut_pollonly | bool %}
+    pollonly
+{% endif %}
     pollinterval = {{ nas_nut_pollinterval }}
+    pollfreq = {{ nas_nut_pollfreq }}
     offdelay = {{ nas_nut_offdelay }}
     ondelay = {{ nas_nut_ondelay }}
 

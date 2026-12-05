@@ -28,12 +28,18 @@
   changed_when: true
 
 # В Debian 13 драйверы управляются через nut-driver-enumerator:
-# он следит за /etc/nut/ups.conf (path-юнит), генерирует инстансы
-# nut-driver@<ups>.service и сам перезапускает инстансы с изменившимся
-# конфигом.
+# он следит за /etc/nut/ups.conf (path-юнит) и генерирует инстансы
+# nut-driver@<ups>.service. Для правок poll*-параметров enumerator
+# ограничивается «live reload» (SIGHUP), а usbhid-ups читает их только
+# при старте процесса — поэтому инстанс драйвера перезапускаем явно.
 - name: restart nut driver instances
   ansible.builtin.systemd:
     name: nut-driver-enumerator.service
+    state: restarted
+
+- name: restart nut driver instance
+  ansible.builtin.systemd:
+    name: "nut-driver@{{ nas_nut_ups_name }}.service"
     state: restarted
 
 - name: restart nut-server

@@ -120,6 +120,7 @@
   notify:
     - reload ups udev rules
     - restart nut driver instances
+    - restart nut driver instance
   tags: nut
 
 - name: Configure upsd.conf (localhost only)
@@ -190,6 +191,7 @@
   notify:
     - reload ups udev rules
     - restart nut driver instances
+    - restart nut driver instance
   tags: nut
 
 # В Debian 13 (trixie) драйверы UPS управляются не отдельным
