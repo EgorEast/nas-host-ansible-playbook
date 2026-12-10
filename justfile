@@ -34,6 +34,9 @@ fail2ban *extra_args: (run-tags "fail2ban" extra_args)
 # Configures UPS monitoring via NUT (also purges the legacy PowerPanel/pwrstatd — they cannot share the USB device)
 nut *extra_args: (run-tags "nut" extra_args)
 
+# Configures zram (compressed swap in RAM: zram-tools, zstd, 25% RAM, priority 100)
+zram *extra_args: (run-tags "zram" extra_args)
+
 # Sets up the self-healing SSH tunnel NAS->VPS to the socks5-proxy container (used by the Matrix bridges) — see README
 socks5-tunnel *extra_args: (run-tags "socks5-tunnel" extra_args)
 

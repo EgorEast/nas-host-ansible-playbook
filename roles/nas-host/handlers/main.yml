@@ -21,6 +21,16 @@
     name: fail2ban
     state: restarted
 
+# Пересоздаёт zram-устройство с новыми ALGO/PERCENT/PRIORITY (zramswap
+# stop делает swapoff, start создаёт заново). На NAS в zram обычно
+# единицы МБ — рестарт занимает доли секунды; если zram заполнен сильно,
+# swapoff может быть заметным, поэтому тег лучше запускать в спокойное
+# время.
+- name: restart zramswap
+  ansible.builtin.systemd:
+    name: zramswap.service
+    state: restarted
+
 - name: reload ups udev rules
   ansible.builtin.shell: |
     udevadm control --reload-rules

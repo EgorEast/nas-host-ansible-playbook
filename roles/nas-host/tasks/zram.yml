@@ -1,0 +1,38 @@
+---
+# zram — сжатый swap в RAM (пакет zram-tools). Дополнительный,
+# самый быстрый тир свопа поверх LVM-раздела: под нагрузкой (зеркала
+# Forgejo, CI-джобы) анонимные страницы сжимаются zstd'ом в RAM, а не
+# сразу уходят на HDD. PRIORITY выше, чем у дискового свопа, поэтому
+# ядро использует zram первым.
+#
+# Выключено по умолчанию (nas_zram_manage: false) — включается в
+# inventory/host_vars/<host>/vars.yml конкретного хоста.
+
+- name: Install zram-tools
+  ansible.builtin.apt:
+    name: zram-tools
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  tags: zram
+
+# Пакет ставит /etc/default/zramswap и сразу поднимает zramswap.service
+# с дефолтами пакета (lz4, ~50% RAM). Шаблон рендерим ПОСЛЕ установки
+# пакета — иначе dpkg перезапишет файл. Рестарт юнита делает handler и
+# только при реальном изменении конфига (пересоздаёт swap-устройство).
+- name: Configure zramswap
+  ansible.builtin.template:
+    src: zramswap.j2
+    dest: /etc/default/zramswap
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart zramswap
+  tags: zram
+
+- name: Ensure zramswap is enabled and running
+  ansible.builtin.systemd:
+    name: zramswap.service
+    enabled: true
+    state: started
+  tags: zram

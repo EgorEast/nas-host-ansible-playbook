@@ -1,0 +1,7 @@
+# Managed by nas-host ansible role. Правки руками будут перезаписаны.
+# zram-tools: сжатый swap в RAM. PERCENT задаёт размер zram как долю
+# RAM (на NAS 15 ГБ → ~3.8 ГБ); PERCENT имеет приоритет над SIZE.
+# PRIORITY=100 — выше дискового свопа, ядро свопит в zram первым.
+ALGO={{ nas_zram_algo }}
+PERCENT={{ nas_zram_percent }}
+PRIORITY={{ nas_zram_priority }}

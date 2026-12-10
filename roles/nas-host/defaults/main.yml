@@ -130,3 +130,19 @@ nas_nut_ntfy_password: ""
 # На хостах, где fail2ban с NAS-специфичными jail'ами (Nextcloud,
 # Synapse) не нужен, выключай в host_vars (`nas_fail2ban_manage: false`).
 nas_fail2ban_manage: true
+
+# ─── zram (сжатый swap в RAM) ────────────────────────────────────────
+# По умолчанию выключено: на хостах без давления на память лишний
+# swap-тир не нужен. Включается в host_vars конкретного хоста
+# (`nas_zram_manage: true`). Требует пакет zram-tools.
+nas_zram_manage: false
+
+# Алгоритм сжатия: zstd даёт лучшее сжатие (lz4 быстрее, но экономит
+# меньше RAM); на слабом CPU имеет смысл lz4.
+nas_zram_algo: zstd
+
+# Размер zram как доля RAM (PERCENT имеет приоритет над SIZE в zram-tools).
+nas_zram_percent: 25
+
+# Приоритет swap-устройства: выше дискового свопа → ядро свопит в zram первым.
+nas_zram_priority: 100

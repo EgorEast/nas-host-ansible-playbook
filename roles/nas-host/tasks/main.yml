@@ -144,3 +144,11 @@
   when: nas_nut_manage
   tags: nut
 
+# ─── zram (сжатый swap в RAM) ────────────────────────────────────────
+# Пакет zram-tools + /etc/default/zramswap (zstd, 25% RAM) + юнит
+# zramswap. Отдельные задачи в tasks/zram.yml. Тег `zram` — можно точечно.
+
+- name: Include zram tasks
+  ansible.builtin.include_tasks: zram.yml
+  when: nas_zram_manage
+  tags: zram
