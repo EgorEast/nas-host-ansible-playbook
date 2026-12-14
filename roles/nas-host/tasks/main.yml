@@ -152,3 +152,12 @@
   ansible.builtin.include_tasks: zram.yml
   when: nas_zram_manage
   tags: zram
+
+# ─── journald (лимиты дискового журнала) ─────────────────────────────
+# Drop-in /etc/systemd/journald.conf.d/90-nas.conf (SystemMaxUse +
+# MaxRetentionSec). Отдельные задачи в tasks/journald.yml. Тег `journald`.
+
+- name: Include journald tasks
+  ansible.builtin.include_tasks: journald.yml
+  when: nas_journald_manage
+  tags: journald

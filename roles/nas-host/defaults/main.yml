@@ -146,3 +146,14 @@ nas_zram_percent: 25
 
 # Приоритет swap-устройства: выше дискового свопа → ядро свопит в zram первым.
 nas_zram_priority: 100
+
+# ─── journald (лимиты дискового журнала) ─────────────────────────────
+# По умолчанию выключено; включается в host_vars конкретного хоста
+# (`nas_journald_manage: true`). Ограничивает рост /var/log/journal.
+nas_journald_manage: false
+
+# Максимальный суммарный размер архива журнала.
+nas_journald_max_use: "1G"
+
+# Максимальный срок хранения записей.
+nas_journald_retention: "30day"

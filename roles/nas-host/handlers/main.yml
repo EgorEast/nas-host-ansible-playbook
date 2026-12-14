@@ -72,3 +72,10 @@
 - name: daemon reload
   ansible.builtin.systemd:
     daemon_reload: true
+
+# Рестарт journald кратковременно прерывает запись логов (безопасно:
+# journald перечитывает конфиг и продолжает писать в тот же архив).
+- name: restart systemd-journald
+  ansible.builtin.systemd:
+    name: systemd-journald
+    state: restarted

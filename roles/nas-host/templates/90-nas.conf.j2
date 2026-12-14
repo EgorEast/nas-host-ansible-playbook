@@ -1,0 +1,7 @@
+# Managed by nas-host ansible role. Правки руками будут перезаписаны.
+# Ограничение дискового журнала: SystemMaxUse режет общий объём архива,
+# MaxRetentionSec удаляет записи старше срока. Rate-limiting не задан
+# умышленно — он молча отбрасывает логи при шторме.
+[Journal]
+SystemMaxUse={{ nas_journald_max_use }}
+MaxRetentionSec={{ nas_journald_retention }}
