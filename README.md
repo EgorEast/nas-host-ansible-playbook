@@ -5,12 +5,14 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
 
 - **`nas-host`** — уровень ОС на NAS: Docker daemon, sysctl,
   `/etc/hosts`, fallback DNS, fail2ban, UPS (NUT).
-- **`socks5`** — SOCKS5 на обеих сторонах: сервер (контейнер 3proxy на
-  каждом VPS из группы `proxy_servers`), самолечащиеся SSH-туннели с NAS
-  (по одному на VPS) и mihomo-failover (`socks5-failover`: туннели →
-  `DIRECT`) как единая точка входа для мостов Matrix и dockerd. Плейбук
-  вешает роль на оба плея, на каждом хосте выполняется только включённая
-  флагом половина (`socks5_server_manage` / `socks5_tunnel_manage` /
+- **`socks5`** — SOCKS5 на обеих сторонах: серверная половина (контейнер
+  3proxy на свежем VPS; сейчас на всех трёх VPS выключена — там вручную
+  настроен AmneziaVPN SOCKS5 на `127.0.0.1:44135`), самолечащиеся
+  SSH-туннели с NAS (по одному на VPS) и mihomo-failover
+  (`socks5-failover`: туннели → `DIRECT`) как единая точка входа для
+  мостов Matrix и dockerd. Плейбук вешает роль на оба плея, на каждом
+  хосте выполняется только включённая флагом половина
+  (`socks5_server_manage` / `socks5_tunnel_manage` /
   `socks5_mihomo_manage`). Подробности — в разделе «SOCKS5 (роль socks5)».
 
 ## Структура плейбуков
@@ -21,9 +23,11 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
 1. **VPS (`proxy_servers`)** — роль `socks5`, серверная половина:
    Docker (если его нет), конфиг 3proxy, контейнер `socks5-proxy`
    (порт публикуется только на loopback), удаление legacy
-   amnezia-контейнера. Хостов в группе может быть несколько
-   (`socks5-1`, `socks5-2`, …) — на каждом свой `socks5-proxy`, пароль
-   общий (берётся из host_vars VPS-хостов).
+   amnezia-контейнера. Хостов в группе несколько (`socks5-1`,
+   `socks5-2`, `socks5-3`) — пароль общий (берётся из host_vars
+   VPS-хостов). Сейчас на всех трёх VPS серверная половина выключена
+   (`socks5_server_manage: false`): SOCKS5 на `127.0.0.1:44135` настроен
+   вручную через AmneziaVPN, роль только поднимает к ним туннели с NAS.
 2. **NAS (`nas_servers`)** — роль `nas-host` (уровень ОС) + роль
    `socks5`: ssh-туннели `matrix-socks5-tunnel@<vps>.service` на каждый
    хост `proxy_servers`, compat-алиас `matrix-socks5-tunnel.service` (на
@@ -114,8 +118,8 @@ ansible-playbook -i inventory/hosts playbook.yml --ask-vault-pass
 
 Пароль SOCKS5-прокси хранится так же: `secret_socks5_server_password`
 за vault, `socks5_server_password: "{{ secret_socks5_server_password }}"`
-в host_vars **VPS-хоста** (`inventory/host_vars/socks5-1/vars.yml`, у
-каждого дополнительного `socks5-N` — свой). Он ДОЛЖЕН совпадать с
+в host_vars **каждого VPS-хоста** (`inventory/host_vars/socks5-N/vars.yml`
+— у `socks5-1`, `socks5-2`, `socks5-3` и любого нового свой). Он ДОЛЖЕН совпадать с
 паролем мостов в matrix-плейбуке (`secret_matrix_bridge_socks5_password`)
 — иначе мосты через mihomo не авторизуются. На NAS mihomo берёт пароль
 из hostvars хостов `proxy_servers` (все VPS должны иметь одинаковый
@@ -222,12 +226,15 @@ dockerd/containerd (127.0.0.1:7890, HTTP, без кредов) ─┤
         matrix-socks5-tunnel@socks5-1    matrix-socks5-tunnel@socks5-2          DIRECT
                          ▼                            ▼
         VPS socks5-1 127.0.0.1:44135      VPS socks5-2 127.0.0.1:44135
-        (3proxy в контейнере socks5-proxy)(3proxy в контейнере socks5-proxy)
+        (AmneziaVPN SOCKS5)               (AmneziaVPN SOCKS5)
 ```
 
-- **сервер** — на каждом VPS из группы `proxy_servers`: контейнер
-  `socks5-proxy` (3proxy), тег `socks5-server`, включается
-  `socks5_server_manage` в host_vars VPS-хоста — см. «Сервер на VPS»;
+- **сервер** — на VPS из группы `proxy_servers`: сейчас на всех трёх
+  (`socks5-1`, `socks5-2`, `socks5-3`) SOCKS5 настроен вручную через
+  AmneziaVPN и слушает `127.0.0.1:44135`, серверная половина роли
+  выключена (`socks5_server_manage: false`). Для свежего VPS она умеет
+  ставить свой контейнер `socks5-proxy` (3proxy), тег `socks5-server`,
+  `socks5_server_manage: true` — см. «Сервер на VPS»;
 - **туннели** — на NAS: по одному systemd-инстансу
   `matrix-socks5-tunnel@<inventory_hostname>.service` на каждый хост
   группы `proxy_servers`, тег `socks5-tunnel`, включается
@@ -405,11 +412,13 @@ Docker-порт отдаёт `mixed-port` (отдельный listener на 7890
      (тот же пароль, что у мостов, плюс `secret_socks5_server_password`
      за vault — обязателен на каждом VPS, иначе mihomo не соберёт конфиг);
   3. запись `socks5-N.lightnode.ru` в OpenWrt Hosts (dnsmasq);
-  4. серверная половина выбирается по состоянию VPS:
+  4. серверная половина выбирается по состоянию VPS. Сейчас все три
+     существующих VPS (`socks5-1`, `socks5-2`, `socks5-3`) идут по второму
+     варианту — AmneziaVPN:
      - **свежий сервер** — `socks5_server_manage: true`: роль сама поставит
        Docker (если нет), конфиг 3proxy и контейнер `socks5-proxy` на
-       `127.0.0.1:44135` (при необходимости удалит legacy-контейнер
-       Amnezia);
+       `127.0.0.1:44135` (при необходимости удалит контейнер Amnezia
+       `amnezia-socks5proxy`);
      - **уже работающий SOCKS5 (AmneziaVPN)** — `socks5_server_manage: false`:
        роль серверную половину не трогает, только туннель и mihomo.
        SOCKS5 должен слушать `127.0.0.1:44135` с общими кредами
@@ -469,11 +478,12 @@ socks5-1.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` про�
   (`ss -tlnp sport = :44135`) и функциональный curl через
   `127.0.0.1:44135` с кредами из vault (ожидался HTTP 3xx).
 
-Включение — в `inventory/host_vars/socks5-1/vars.yml` (и в host_vars
-каждого дополнительного `socks5-N`):
+Включение — в `inventory/host_vars/socks5-N/vars.yml` каждого VPS. Сейчас
+на всех трёх (`socks5-1`, `socks5-2`, `socks5-3`) стоит AmneziaVPN и
+серверная половина роли выключена:
 
 ```yaml
-socks5_server_manage: true   # false — если SOCKS5 уже работает (Amnezia)
+socks5_server_manage: false  # true — только для свежего VPS без Amnezia
 socks5_server_password: "{{ secret_socks5_server_password }}"
 ```
 
@@ -483,12 +493,14 @@ socks5_server_password: "{{ secret_socks5_server_password }}"
 На всех VPS группы `proxy_servers` пароль должен быть одинаковым:
 mihomo берёт его из hostvars хостов группы.
 
-**⚠️ Красеплой SOCKS5 через Amnezia-приложение теперь конфликтует**:
-приложение пересоздаёт контейнер `amnezia-socks5proxy` с публикацией
-`0.0.0.0:44135` — порт уже занят `socks5-proxy`, контейнер упадёт с
-ошибкой bind. Восстановление — просто запусти плейбук снова: он
-удалит чужой контейнер и вернёт свой (`socks5-proxy`). Разворачивать
-SOCKS5 через приложение больше не нужно — плейбук делает это сам.
+**⚠️ Красеплой SOCKS5 через Amnezia-приложение конфликтует с рольным
+3proxy**: если `socks5_server_manage: true`, приложение пересоздаёт
+контейнер `amnezia-socks5proxy` с публикацией `0.0.0.0:44135` — порт уже
+занят `socks5-proxy`, контейнер упадёт с ошибкой bind. Восстановление —
+запустить плейбук снова: он удалит чужой контейнер и вернёт свой
+(`socks5-proxy`). На существующих VPS (`socks5-1`, `socks5-2`,
+`socks5-3`) наоборот: серверная половина выключена, а Amnezia-контейнер
+`amnezia-socks5proxy` занимает `127.0.0.1:44135` — роль его не трогает.
 
 **⚠️ Порт публикуется только на `127.0.0.1`**: снаружи VPS (интернет,
 сканеры) прокси недоступен в принципе — connection refused. Вход
