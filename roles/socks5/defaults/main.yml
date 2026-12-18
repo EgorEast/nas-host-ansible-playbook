@@ -212,9 +212,12 @@ socks5_mihomo_controller_enabled: true
 socks5_mihomo_controller_address: "0.0.0.0"
 socks5_mihomo_controller_port: 9090
 
-# Секрет контроллера (Authorization: Bearer <secret>). Храни зашифрованным
-# через ansible-vault (secret_socks5_mihomo_controller_secret), см. README.
-socks5_mihomo_controller_secret: "{{ secret_socks5_mihomo_controller_secret }}"
+# Секрет контроллера (Authorization: Bearer <secret>). Необязателен:
+# пустая строка — secret-less режим, доступ ограничен forward-auth
+# Authentik на маршруте Traefik и LAN/docker-bind'ом через ufw. Для
+# включения авторизации задай непустой секрет (например, из vault:
+# secret_socks5_mihomo_controller_secret), см. README.
+socks5_mihomo_controller_secret: ""
 
 # Источники, которым ufw разрешает доступ к порту контроллера (если ufw
 # активен): docker-мосты (Traefik ходит с адреса контейнера из 172.16.0.0/12)

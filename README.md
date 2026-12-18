@@ -435,9 +435,10 @@ mihomo отдаёт HTTP-API и веб-панель **metacubexd** на
   к хосту по LAN-IP NAS (`192.168.8.180`), поэтому loopback-bind не
   подходит; `0.0.0.0` не ломается при смене LAN-IP;
 - `socks5_mihomo_controller_port: 9090`;
-- `socks5_mihomo_controller_secret: "{{ secret_socks5_mihomo_controller_secret }}"`
-  — секрет `Authorization: Bearer` из vault
-  (`inventory/host_vars/nas/vars.yml`);
+- `socks5_mihomo_controller_secret: ""` — secret-less режим: строка
+  `secret:` не рендерится, доступ ограничен Authentik forward-auth на
+  маршруте Traefik и LAN/docker-bind'ом через ufw. Для Bearer-авторизации
+  задай непустой секрет (в vault — `secret_socks5_mihomo_controller_secret`);
 - `socks5_mihomo_external_ui: "ui"` и `socks5_mihomo_external_ui_url`
   (metacubexd `compressed-dist.tgz`; mihomo распаковывает его в
   `/etc/mihomo/ui`, панель — `http://<host>:9090/ui/`).

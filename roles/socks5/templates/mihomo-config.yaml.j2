@@ -27,10 +27,13 @@ mode: rule
 log-level: warning
 {% if socks5_mihomo_controller_enabled %}
 # Внешний HTTP-контроллер mihomo: API и веб-панель metacubexd.
-# Секрет обязателен: без Authorization: Bearer <secret> API отвечает 401.
+# secret опционален: пустое значение = строка `secret:` не рендерится
+# (защита — Authentik forward-auth на Traefik + LAN/ufw bind).
 # mihomo сам скачает external-ui-url в каталог <config_dir>/<external-ui>.
 external-controller: {{ socks5_mihomo_controller_address }}:{{ socks5_mihomo_controller_port }}
+{% if socks5_mihomo_controller_secret | length > 0 %}
 secret: {{ socks5_mihomo_controller_secret | to_json }}
+{% endif %}
 external-ui: {{ socks5_mihomo_external_ui | to_json }}
 external-ui-url: {{ socks5_mihomo_external_ui_url | to_json }}
 {% endif %}

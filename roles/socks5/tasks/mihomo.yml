@@ -370,11 +370,10 @@
     - socks5_mihomo_controller_enabled
   tags: socks5-mihomo
 
-- name: Check that the external controller API answers with the bearer secret
+- name: Check that the external controller API answers
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ socks5_mihomo_controller_port }}/version"
-    headers:
-      Authorization: "Bearer {{ socks5_mihomo_controller_secret }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ socks5_mihomo_controller_secret} if socks5_mihomo_controller_secret else {} }}"
     return_content: true
   register: socks5_mihomo_controller_api_check
   until: >-
@@ -389,7 +388,7 @@
     - socks5_mihomo_controller_enabled
   tags: socks5-mihomo
 
-- name: Check that the external controller rejects unauthenticated requests
+- name: Check that the external controller rejects unauthenticated requests when a secret is configured
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ socks5_mihomo_controller_port }}/version"
     status_code: 401
@@ -401,6 +400,7 @@
   when:
     - not ansible_check_mode
     - socks5_mihomo_controller_enabled
+    - socks5_mihomo_controller_secret | length > 0
   tags: socks5-mihomo
 
 # Функциональные проверки обоих потребителей mihomo: HTTP-proxy для
