@@ -182,8 +182,9 @@
 # ─── Юниты systemd ───────────────────────────────────────────────────
 # Совместимость: тонкий oneshot-алиас на прежнем имени (на него ссылаются
 # мосты в matrix-плейбуке), Requires=mihomo.service — потянув его, systemd
-# поднимет и mihomo. Сам юнит ничего не запускает (нет ExecStart), реальный
-# трафик несут инстансы туннелей + mihomo. Enable делаем здесь, а start —
+# поднимет и mihomo. Сам юнит — no-op (/usr/bin/true, systemd требует
+# ExecStart для oneshot), реальный трафик несут инстансы туннелей + mihomo.
+# Enable делаем здесь, а start —
 # в mihomo.yml после установки/старта mihomo (на свежем хосте юнита mihomo
 # ещё нет, и Requires= не дал бы стартовать).
 - name: Ensure the compatibility tunnel unit alias is installed

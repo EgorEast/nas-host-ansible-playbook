@@ -4,7 +4,9 @@
 # Compatibility alias (не путать с инстансами
 # matrix-socks5-tunnel@<vps>.service). Мосты в matrix-плейбуке привязаны
 # к этому ИМЕНИ через systemd_required_services_list_custom, поэтому оно
-# остаётся валидным юнитом-пустышкой без ExecStart.
+# остаётся валидным юнитом-пустышкой. systemd требует ExecStart даже у
+# oneshot-юнитов, поэтому там /usr/bin/true — юнит ничего не делает сам,
+# он лишь якорь зависимостей (Requires=mihomo.service).
 #
 # Реальную работу делают:
 #   - matrix-socks5-tunnel@<vps>.service — ssh-туннели ко всем VPS
@@ -22,6 +24,9 @@ After=network-online.target {{ socks5_mihomo_unit_name }}
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# systemd отвергает oneshot без ExecStart ("has a bad unit file setting").
+# /usr/bin/true — no-op: юнит лишь якорь зависимостей (Requires=mihomo.service).
+ExecStart=/usr/bin/true
 
 [Install]
 WantedBy=multi-user.target

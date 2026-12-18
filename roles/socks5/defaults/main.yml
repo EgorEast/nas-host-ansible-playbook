@@ -99,7 +99,8 @@ socks5_tunnel_unit_template: "matrix-socks5-tunnel@.service"
 # Имя юнита-совместимости. Потребители (мосты в matrix-плейбуке)
 # ссылаются на это имя через systemd_required_services_list_custom,
 # поэтому оно остаётся: тонкий Type=oneshot RemainAfterExit-юнит,
-# Requires=mihomo.service, без ExecStart. Реальную работу делают
+# Requires=mihomo.service, с no-op ExecStart=/usr/bin/true (systemd
+# требует ExecStart для oneshot). Реальную работу делают
 # инстансы туннелей + mihomo.
 socks5_tunnel_unit_name: "matrix-socks5-tunnel.service"
 
