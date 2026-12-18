@@ -396,16 +396,30 @@ Docker-порт отдаёт `mixed-port` (отдельный listener на 7890
   живой по порядку; все мертвы — `DIRECT`; восстановился более
   приоритетный — возвращается на него. Отдельной «ротации» нет:
   добавление/удаление сервера — это просто правка списка.
-- **Добавить сервер `socks5-2`:**
-  1. строка в `inventory/hosts`: `socks5-2 ansible_host=socks5-2.lightnode.ru ansible_user=root ansible_port=22`;
-  2. `inventory/host_vars/socks5-2/vars.yml` (как у `socks5-1`:
-     `socks5_server_manage: true`, `socks5_server_password:
-     "{{ secret_socks5_server_password }}"` — тот же пароль, что у мостов);
-  3. запись `socks5-2.lightnode.ru` в OpenWrt Hosts (dnsmasq);
-  4. `just socks5 --ask-vault-pass` — серверная половина поднимет 3proxy
-     на новом VPS, туннельная авторизует ключ и добавит инстанс
-     `matrix-socks5-tunnel@socks5-2`, mihomo перегенерирует конфиг с новым
-     прокси в fallback-группе.
+- **Добавить сервер `socks5-N`:**
+  1. строка в `inventory/hosts`: `socks5-N ansible_host=socks5-N.lightnode.ru ansible_user=root ansible_port=22`
+     (порядок строк в `[proxy_servers]` = приоритет failover: первый живой
+     сверху; имя хоста должно совпадать с записью в OpenWrt Hosts);
+  2. `inventory/host_vars/socks5-N/vars.yml` с
+     `socks5_server_password: "{{ secret_socks5_server_password }}"`
+     (тот же пароль, что у мостов, плюс `secret_socks5_server_password`
+     за vault — обязателен на каждом VPS, иначе mihomo не соберёт конфиг);
+  3. запись `socks5-N.lightnode.ru` в OpenWrt Hosts (dnsmasq);
+  4. серверная половина выбирается по состоянию VPS:
+     - **свежий сервер** — `socks5_server_manage: true`: роль сама поставит
+       Docker (если нет), конфиг 3proxy и контейнер `socks5-proxy` на
+       `127.0.0.1:44135` (при необходимости удалит legacy-контейнер
+       Amnezia);
+     - **уже работающий SOCKS5 (AmneziaVPN)** — `socks5_server_manage: false`:
+       роль серверную половину не трогает, только туннель и mihomo.
+       SOCKS5 должен слушать `127.0.0.1:44135` с общими кредами
+       `proxy_user`/пароль; включать `true` на таком хосте нельзя —
+       роль снесёт контейнер Amnezia и поставит свой 3proxy (только
+       после осознанного перепровижининга сервера с нуля);
+  5. `just socks5 --ask-vault-pass` — серверная половина (где включена)
+     поднимет 3proxy, туннельная авторизует ключ и добавит инстанс
+     `matrix-socks5-tunnel@socks5-N`, mihomo перегенерирует конфиг с новым
+     прокси в fallback-группе (порядок прокси = порядок в `[proxy_servers]`).
 - **Удалить сервер:** убрать строку из `[proxy_servers]` и запустить
   плейбук — роль остановит/выключит инстанс и удалит его env-файл.
 
@@ -459,7 +473,7 @@ socks5-1.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` про�
 каждого дополнительного `socks5-N`):
 
 ```yaml
-socks5_server_manage: true
+socks5_server_manage: true   # false — если SOCKS5 уже работает (Amnezia)
 socks5_server_password: "{{ secret_socks5_server_password }}"
 ```
 
