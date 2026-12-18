@@ -260,6 +260,66 @@
   ansible.builtin.meta: flush_handlers
   tags: socks5-mihomo
 
+# ─── Файрвол контроллера mihomo (ufw) ────────────────────────────────
+# Контроллер слушает 0.0.0.0 (см. socks5_mihomo_controller_address), потому
+# что Traefik-контейнер ходит на хост по LAN-IP NAS. Чтобы порт не был
+# открыт всей LAN/интернету, ufw пускает только docker-подсети (откуда
+# приходит Traefik) и явно перечисленные LAN-источники; остальное режется
+# default-deny. Правила не трогаем, если ufw не установлен или выключен:
+# NAS стоит за домашним роутером, наружу порт не пробрасывается, но при
+# активном ufw доступ ограничен (Traefik — только из своей подсети).
+- name: Check whether ufw is installed (mihomo controller)
+  ansible.builtin.shell:
+    cmd: command -v ufw
+  register: socks5_mihomo_ufw_check
+  failed_when: false
+  changed_when: false
+  when: socks5_mihomo_controller_enabled
+  tags: socks5-mihomo
+
+- name: Check the existing ufw status (mihomo controller)
+  ansible.builtin.command:
+    cmd: ufw status
+  register: socks5_mihomo_ufw_status
+  changed_when: false
+  when:
+    - socks5_mihomo_controller_enabled
+    - socks5_mihomo_ufw_check.rc == 0
+  tags: socks5-mihomo
+
+- name: Check existing ufw allow rules for the mihomo controller per source
+  ansible.builtin.shell:
+    cmd: >-
+      ufw status | grep -E
+      '^{{ socks5_mihomo_controller_port }}/tcp[[:space:]]+ALLOW([[:space:]]+IN)?[[:space:]]+{{ item | regex_escape }}([[:space:]]|$)'
+  loop: "{{ socks5_mihomo_controller_ufw_allow_sources }}"
+  register: socks5_mihomo_ufw_rule_check
+  failed_when: false
+  changed_when: false
+  when:
+    - socks5_mihomo_controller_enabled
+    - socks5_mihomo_ufw_check.rc == 0
+    - socks5_mihomo_ufw_status.rc | default(1) == 0
+    - "'Status: active' in (socks5_mihomo_ufw_status.stdout | default(''))"
+  tags: socks5-mihomo
+
+- name: Ensure ufw allows only the scoped sources to reach the mihomo controller
+  ansible.builtin.command:
+    cmd: >-
+      ufw allow from {{ item.item }} to any port {{ socks5_mihomo_controller_port }}
+      proto tcp comment 'mihomo-controller'
+  loop: "{{ socks5_mihomo_ufw_rule_check.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - socks5_mihomo_controller_enabled
+    - socks5_mihomo_ufw_check.rc == 0
+    - socks5_mihomo_ufw_status.rc | default(1) == 0
+    - "'Status: active' in (socks5_mihomo_ufw_status.stdout | default(''))"
+    - item.rc | default(1) != 0
+  changed_when: true
+  tags: socks5-mihomo
+
 # ─── Приёмочные проверки (в check mode пропускаем) ───────────────────
 - name: Check that mihomo is active
   ansible.builtin.command: # noqa command-instead-of-module - needs retries/until for the startup race
@@ -292,6 +352,55 @@
   delay: 3
   changed_when: false
   when: not ansible_check_mode
+  tags: socks5-mihomo
+
+- name: Check that mihomo listens on the external controller port
+  ansible.builtin.command:
+    cmd: "ss -tlnp sport = :{{ socks5_mihomo_controller_port }}"
+  register: socks5_mihomo_controller_listener
+  until: >-
+    (socks5_mihomo_controller_address ~ ':' ~ (socks5_mihomo_controller_port | string)) in socks5_mihomo_controller_listener.stdout
+    or (socks5_mihomo_controller_address == '0.0.0.0'
+        and ('*:' ~ (socks5_mihomo_controller_port | string)) in socks5_mihomo_controller_listener.stdout)
+  retries: 5
+  delay: 3
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - socks5_mihomo_controller_enabled
+  tags: socks5-mihomo
+
+- name: Check that the external controller API answers with the bearer secret
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ socks5_mihomo_controller_port }}/version"
+    headers:
+      Authorization: "Bearer {{ socks5_mihomo_controller_secret }}"
+    return_content: true
+  register: socks5_mihomo_controller_api_check
+  until: >-
+    socks5_mihomo_controller_api_check.status == 200
+    and ('version' in (socks5_mihomo_controller_api_check.content | default('')))
+  retries: 10
+  delay: 2
+  changed_when: false
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - socks5_mihomo_controller_enabled
+  tags: socks5-mihomo
+
+- name: Check that the external controller rejects unauthenticated requests
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ socks5_mihomo_controller_port }}/version"
+    status_code: 401
+  register: socks5_mihomo_controller_unauth_check
+  until: socks5_mihomo_controller_unauth_check.status == 401
+  retries: 5
+  delay: 2
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - socks5_mihomo_controller_enabled
   tags: socks5-mihomo
 
 # Функциональные проверки обоих потребителей mihomo: HTTP-proxy для

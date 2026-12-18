@@ -25,6 +25,15 @@ allow-lan: false
 ipv6: false
 mode: rule
 log-level: warning
+{% if socks5_mihomo_controller_enabled %}
+# Внешний HTTP-контроллер mihomo: API и веб-панель metacubexd.
+# Секрет обязателен: без Authorization: Bearer <secret> API отвечает 401.
+# mihomo сам скачает external-ui-url в каталог <config_dir>/<external-ui>.
+external-controller: {{ socks5_mihomo_controller_address }}:{{ socks5_mihomo_controller_port }}
+secret: {{ socks5_mihomo_controller_secret | to_json }}
+external-ui: {{ socks5_mihomo_external_ui | to_json }}
+external-ui-url: {{ socks5_mihomo_external_ui_url | to_json }}
+{% endif %}
 
 listeners:
   - name: matrix-bridges

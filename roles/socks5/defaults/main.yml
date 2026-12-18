@@ -193,3 +193,41 @@ socks5_mihomo_group_name: "socks5-failover"
 # NO_PROXY для docker/containerd: локалка и приватные сети идут мимо
 # прокси (Docker-тянется наружу, но внутренние адреса — напрямую).
 socks5_mihomo_docker_no_proxy: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
+
+# ─── Панель управления mihomo (external-controller + metacubexd) ─────
+# Внешний контроллер mihomo: HTTP API + встроенная веб-панель metacubexd.
+# Нужен, чтобы управлять mihomo из браузера через reverse-proxy Traefik
+# (mihomo.lightnode.ru) под аутентификацией Authentik. По умолчанию
+# включён; выключение убирает контроллер из конфига и правила ufw.
+socks5_mihomo_controller_enabled: true
+
+# Адрес и порт внешнего контроллера.
+# 0.0.0.0 — контроллер должен быть доступен Traefik-контейнеру: он ходит
+# на хост по LAN-IP NAS (192.168.8.180), поэтому bind только на 127.0.0.1
+# или 172.21.0.1 не подходит. 0.0.0.0 не зависит от смены LAN-IP NAS;
+# снаружи порт закрыт ufw (только docker-подсеть и LAN, см.
+# socks5_mihomo_controller_ufw_allow_sources). NAS за домашним роутером,
+# наружу порт не пробрасывается.
+socks5_mihomo_controller_address: "0.0.0.0"
+socks5_mihomo_controller_port: 9090
+
+# Секрет контроллера (Authorization: Bearer <secret>). Храни зашифрованным
+# через ansible-vault (secret_socks5_mihomo_controller_secret), см. README.
+socks5_mihomo_controller_secret: "{{ secret_socks5_mihomo_controller_secret }}"
+
+# Источники, которым ufw разрешает доступ к порту контроллера (если ufw
+# активен): docker-мосты (Traefik ходит с адреса контейнера из 172.16.0.0/12)
+# и LAN-подсеть из socks5_mihomo_controller_ufw_allow_sources_custom.
+# Всё остальное ufw отбрасывает по default-deny.
+socks5_mihomo_controller_ufw_allow_sources_default:
+  - "172.16.0.0/12"
+socks5_mihomo_controller_ufw_allow_sources_custom: []
+socks5_mihomo_controller_ufw_allow_sources: "{{ socks5_mihomo_controller_ufw_allow_sources_default + socks5_mihomo_controller_ufw_allow_sources_custom }}"
+
+# Внешняя веб-панель: mihomo сам скачивает архив по external-ui-url и
+# распаковывает его в <socks5_mihomo_config_dir>/<socks5_mihomo_external_ui>
+# (панель доступна на http://<controller>:<port>/ui/). metacubexd публикует
+# compressed-dist.tgz в каждом релизе (проверено для releases/latest:
+# редирект на .../releases/download/vX.Y.Z/compressed-dist.tgz).
+socks5_mihomo_external_ui: "ui"
+socks5_mihomo_external_ui_url: "https://github.com/MetaCubeX/metacubexd/releases/latest/download/compressed-dist.tgz"

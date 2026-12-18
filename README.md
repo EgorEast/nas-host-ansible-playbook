@@ -334,10 +334,21 @@ socks5_mihomo_manage: true
   `mihomo.service`, у которого `After=docker.service`);
 - при изменении drop-in'ов делает `daemon-reload` и **последовательный**
   рестарт: сначала `containerd`, потом `docker`;
+- рендерит в `config.yaml` внешний контроллер mihomo
+  (`external-controller: 0.0.0.0:9090`, `secret: <vault-секрет>`) и
+  веб-панель metacubexd (`external-ui: ui`,
+  `external-ui-url: .../metacubexd/releases/latest/download/compressed-dist.tgz`
+  — mihomo сам скачивает и распаковывает её в `/etc/mihomo/ui`);
+- при активном ufw пускает к порту 9090 только docker-подсети
+  (`172.16.0.0/12` — оттуда ходит Traefik) и LAN-источники из
+  `socks5_mihomo_controller_ufw_allow_sources_custom` (в host_vars NAS
+  это `192.168.8.0/24`); остальное режется default-deny;
 - проверяет `systemctl is-active mihomo`, слушатели
-  `127.0.0.1:7890` и `172.21.0.1:44135`, а также функционально:
-  HTTP-прокси dockerd отвечает без пароля, SOCKS5-слушатель мостов
-  отвечает с кредами и не пропускает соединения без авторизации.
+  `127.0.0.1:7890`, `172.21.0.1:44135` и контроллер `:9090`, а также
+  функционально: HTTP-прокси dockerd отвечает без пароля,
+  SOCKS5-слушатель мостов отвечает с кредами и не пропускает соединения
+  без авторизации, API контроллера отвечает с Bearer-секретом и отдаёт
+  401 без него.
 
 **Порядок загрузки:** `docker` → `mihomo` (`After=docker.service`) →
 юниты мостов (`Require` compat-алиас → `Requires=mihomo.service`).
@@ -368,6 +379,10 @@ allow-lan: false
 ipv6: false
 mode: rule
 log-level: warning
+external-controller: 0.0.0.0:9090   # HTTP API + веб-панель (см. ниже)
+secret: "<vault-секрет>"             # Authorization: Bearer <secret>
+external-ui: "ui"                    # каталог /etc/mihomo/ui (metacubexd)
+external-ui-url: "https://github.com/MetaCubeX/metacubexd/releases/latest/download/compressed-dist.tgz"
 listeners:
   - name: matrix-bridges
     type: socks
@@ -403,6 +418,164 @@ Docker-порт отдаёт `mixed-port` (отдельный listener на 7890
 конфликтом bind'а того же порта); `listen: 172.21.0.1` у listener'а
 работает независимо от `allow-lan` (тот управляет только
 `port`/`socks-port`/`mixed-port`).
+
+### Веб-панель mihomo (metacubexd) и Traefik/Authentik
+
+mihomo отдаёт HTTP-API и веб-панель **metacubexd** на
+`0.0.0.0:9090` (`socks5_mihomo_controller_*`, `socks5_mihomo_external_ui*`):
+
+- `socks5_mihomo_controller_enabled: true`;
+- `socks5_mihomo_controller_address: "0.0.0.0"` — Traefik-контейнер ходит
+  к хосту по LAN-IP NAS (`192.168.8.180`), поэтому loopback-bind не
+  подходит; `0.0.0.0` не ломается при смене LAN-IP;
+- `socks5_mihomo_controller_port: 9090`;
+- `socks5_mihomo_controller_secret: "{{ secret_socks5_mihomo_controller_secret }}"`
+  — секрет `Authorization: Bearer` из vault
+  (`inventory/host_vars/nas/vars.yml`);
+- `socks5_mihomo_external_ui: "ui"` и `socks5_mihomo_external_ui_url`
+  (metacubexd `compressed-dist.tgz`; mihomo распаковывает его в
+  `/etc/mihomo/ui`, панель — `http://<host>:9090/ui/`).
+
+**Файрвол.** NAS за домашним роутером (порт 9090 наружу не
+пробрасывается), но ufw на NAS активен, поэтому роль добавляет правила
+только для docker-подсети (Traefik; дефолт
+`socks5_mihomo_controller_ufw_allow_sources_default: ["172.16.0.0/12"]`)
+и LAN (`socks5_mihomo_controller_ufw_allow_sources_custom: ["192.168.8.0/24"]`
+в host_vars NAS). При выключенном/отсутствующем ufw правила не трогаются.
+
+**Traefik (mdad, playbook-managed-traefik).** Штатная точка расширения
+mdad — `traefik_configuration_extension_yaml` (включить file-provider на
+каталог `/config/` с `watch: true`) и `aux_file_definitions` (положить
+динамический конфиг в `{{ traefik_config_dir_path }}/mihomo.yml`, т.е.
+`/matrix/traefik/config/mihomo.yml`; `matrix-traefik` монтирует
+`/matrix/traefik/config` → `/config` read-only). В `inventory/` mdad эти
+переменные не вносились (только чтение); живой NAS настроен под этот
+сценарий, а для декларативного сохранения добавь в
+`inventory/host_vars/matrix.lightnode.ru/vars.yml` mdad:
+
+```yaml
+traefik_configuration_extension_yaml: |
+  providers:
+    file:
+      directory: /config/
+      watch: true
+      filename: ""
+
+aux_file_definitions:
+  - dest: "{{ traefik_config_dir_path }}/mihomo.yml"
+    content: |
+      http:
+        middlewares:
+          mihomo-auth:
+            forwardAuth:
+              address: http://mash-authentik-server:9000/outpost.goauthentik.io/auth/traefik
+              trustForwardHeader: true
+              authResponseHeaders:
+                - X-authentik-username
+                - X-authentik-groups
+                - X-authentik-email
+                - X-authentik-name
+                - X-authentik-jwt
+        routers:
+          mihomo-authentik-outpost:
+            rule: 'Host(`mihomo.lightnode.ru`) && PathPrefix(`/outpost.goauthentik.io`)'
+            entryPoints: [web-secure]
+            priority: 1500
+            service: mihomo-authentik-outpost
+            tls:
+              certResolver: default
+          mihomo:
+            rule: 'Host(`mihomo.lightnode.ru`)'
+            entryPoints: [web-secure]
+            priority: 1000
+            service: mihomo-controller
+            # Включить после создания Proxy Provider в Authentik UI:
+            # middlewares: [mihomo-auth]
+            tls:
+              certResolver: default
+        services:
+          mihomo-controller:
+            loadBalancer:
+              servers:
+                - url: "http://192.168.8.180:9090"
+          mihomo-authentik-outpost:
+            loadBalancer:
+              servers:
+                - url: "http://mash-authentik-server:9000"
+```
+
+Пояснения:
+
+- **Outpost Authentik**: отдельного контейнера-outpost на NAS нет;
+  встроенный outpost работает внутри `mash-authentik-server` (сеть
+  `traefik`, DNS-имя `mash-authentik-server`, порт 9000). Существующие
+  forward-auth сервисы (searxng, libretranslate, syncthing) используют
+  ровно этот URL — `http://mash-authentik-server:9000/outpost.goauthentik.io/auth/traefik`.
+- **Роутер `mihomo-authentik-outpost`** (приоритет 1500) отдаёт
+  `/outpost.goauthentik.io/*` на `mihomo.lightnode.ru` в
+  `mash-authentik-server:9000` — нужен для OAuth-callback'а Authentik.
+- **Middleware `mihomo-auth`** определён, но в роутере `mihomo`
+  **закомментирован**: Proxy Provider для `mihomo.lightnode.ru` в
+  Authentik ещё не создан, а без него outpost отвечает 404 (fail-closed).
+  После создания провайдера раскомментируй `middlewares` в
+  `/matrix/traefik/config/mihomo.yml` (и в `aux_file_definitions`
+  mdad) — file-provider подхватит изменение сам, без рестарта.
+- **Сертификат**: `certResolver: default` (тот же ACME-резолвер mdad).
+  Пока в DNS нет `mihomo.lightnode.ru`, Traefik отдаёт для SNI
+  self-signed default-сертификат и ACME ругается NXDOMAIN — это
+  ожидаемо до добавления DNS.
+- **DNS**: добавить в OpenWrt Hosts (split-DNS `lightnode.ru`) запись
+  `mihomo.lightnode.ru` → `192.168.8.180` (и/или публичную A-запись,
+  если она нужна для ACME HTTP-01, как у остальных сервисов).
+
+#### Чек-лист Authentik UI (создаёт пользователь)
+
+1. **Admin interface → Applications → Providers → Create →
+   Proxy Provider**. Укажи:
+   - Name: `mihomo` (slug сгенерируется или `mihomo`);
+   - Authorization flow: стандартный (например,
+     `default-authentication-flow`);
+   - Mode: **Forward auth (single application)**;
+   - External host: `https://mihomo.lightnode.ru` (схема https
+     обязательна);
+   - Internal host: не заполнять (forward-auth режим);
+   - Cookie domain: пусто; подпись/сертификат — не нужны.
+2. **Applications → Create**:
+   - Name: `Mihomo`; Slug: `mihomo`;
+   - Provider: выбрать созданный `mihomo`;
+   - при желании ограничить доступ — назначить группу/policy на
+     application (иначе войти сможет любой аутентифицированный
+     пользователь Authentik).
+3. **Applications → Outposts → `authentik Embedded Outpost` (embedded)**:
+   убедиться, что провайдер `mihomo` выбран в списке провайдеров
+   (в свежих версиях Authentik forward-auth провайдеры подключаются к
+   embedded-outpost автоматически; если чекбокс есть — отметить и
+   сохранить).
+4. Проверить, что outpost отвечает для нового хоста:
+   `curl -ksS -o /dev/null -w '%{http_code}\n' --resolve mihomo.lightnode.ru:443:192.168.8.180 https://mihomo.lightnode.ru/outpost.goauthentik.io/ping`
+   → `204`; без входа запрос к `https://mihomo.lightnode.ru/ui/` должен
+   отдавать `302` на `https://auth.lightnode.ru/...` (после включения
+   middleware). Если middleware ещё закомментирован — раскомментировать
+   `middlewares: [mihomo-auth]` в `/matrix/traefik/config/mihomo.yml`
+   (Traefik перечитает файл сам).
+
+**Проверки (без вывода секрета):**
+
+```bash
+# на NAS: API отвечает с секретом и 401 без него
+secret=$(sed -n 's/^secret: "\(.*\)"$/\1/p' /etc/mihomo/config.yaml)
+curl -sS -H "Authorization: Bearer $secret" http://127.0.0.1:9090/version
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9090/version   # 401
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9090/ui/        # 200
+unset secret
+
+# из Traefik-контейнера (LAN-IP NAS):
+docker exec matrix-traefik wget -q -S -O /dev/null http://192.168.8.180:9090/ui/
+
+# через Traefik (pre-DNS, Host/SNI через --resolve на 127.0.0.1):
+curl -ksS -o /dev/null -w '%{http_code}\n' \
+  --resolve mihomo.lightnode.ru:443:127.0.0.1 https://mihomo.lightnode.ru/ui/
+```
 
 ### Добавление VPS и поведение при сбоях (rotation)
 
@@ -654,6 +827,8 @@ ss -tlnp sport = :44135
 # LISTEN на 172.21.0.1:44135 (SOCKS5 для мостов, с паролем)
 ss -tlnp sport = :7890
 # LISTEN на 127.0.0.1:7890 (HTTP для dockerd, без пароля)
+ss -tlnp sport = :9090
+# LISTEN на *:9090 (контроллер mihomo + metacubexd, за ufw и Traefik)
 systemctl status mihomo
 # active (running); лог — journalctl -u mihomo
 
