@@ -7,13 +7,15 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
   `/etc/hosts`, fallback DNS, fail2ban, UPS (NUT).
 - **`socks5`** — SOCKS5 на обеих сторонах: серверная половина (контейнер
   3proxy на свежем VPS; сейчас на всех трёх VPS выключена — там вручную
-  настроен AmneziaVPN SOCKS5 на `127.0.0.1:44135`), самолечащиеся
-  SSH-туннели с NAS (по одному на VPS) и mihomo-failover
-  (`socks5-failover`: туннели → `DIRECT`) как единая точка входа для
-  мостов Matrix и dockerd. Плейбук вешает роль на оба плея, на каждом
-  хосте выполняется только включённая флагом половина
-  (`socks5_server_manage` / `socks5_tunnel_manage` /
-  `socks5_mihomo_manage`). Подробности — в разделе «SOCKS5 (роль socks5)».
+  настроен AmneziaVPN SOCKS5 на `127.0.0.1:44135`), guard порта SOCKS5
+  на VPS (iptables в `DOCKER-USER`: только loopback/docker-сети + whitelist
+  из host_vars), самолечащиеся SSH-туннели с NAS (по одному на VPS) и
+  mihomo-failover (`socks5-failover`: туннели → `DIRECT`) как единая
+  точка входа для мостов Matrix и dockerd. Плейбук вешает роль на оба
+  плея, на каждом хосте выполняется только включённая флагом половина
+  (`socks5_server_manage` / `socks5_guard_manage` /
+  `socks5_tunnel_manage` / `socks5_mihomo_manage`). Подробности — в
+  разделе «SOCKS5 (роль socks5)».
 
 ## Структура плейбуков
 
@@ -23,11 +25,13 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
 1. **VPS (`proxy_servers`)** — роль `socks5`, серверная половина:
    Docker (если его нет), конфиг 3proxy, контейнер `socks5-proxy`
    (порт публикуется только на loopback), удаление legacy
-   amnezia-контейнера. Хостов в группе несколько (`socks5-1`,
-   `socks5-2`, `socks5-3`) — пароль общий (берётся из host_vars
-   VPS-хостов). Сейчас на всех трёх VPS серверная половина выключена
-   (`socks5_server_manage: false`): SOCKS5 на `127.0.0.1:44135` настроен
-   вручную через AmneziaVPN, роль только поднимает к ним туннели с NAS.
+   amnezia-контейнера, а также guard порта SOCKS5 (iptables
+   `DOCKER-USER`, тег `socks5-guard`). Хостов в группе несколько
+   (`socks5-1`, `socks5-2`, `socks5-3`) — пароль общий (берётся из
+   host_vars VPS-хостов). Сейчас на всех трёх VPS серверная половина
+   выключена (`socks5_server_manage: false`, `socks5_guard_manage: true`):
+   SOCKS5 на `127.0.0.1:44135` настроен вручную через AmneziaVPN, роль
+   держит guard и поднимает к ним туннели с NAS.
 2. **NAS (`nas_servers`)** — роль `nas-host` (уровень ОС) + роль
    `socks5`: ssh-туннели `matrix-socks5-tunnel@<vps>.service` на каждый
    хост `proxy_servers`, compat-алиас `matrix-socks5-tunnel.service` (на
@@ -35,9 +39,9 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
    44135 для мостов и 7890 для dockerd).
 
 Обе половины роли `socks5` по умолчанию выключены (`socks5_server_manage`
-/ `socks5_tunnel_manage` / `socks5_mihomo_manage: false`) и включаются в
-host_vars соответствующего хоста — на каждом хосте выполняется только
-включённая.
+/ `socks5_guard_manage` / `socks5_tunnel_manage` /
+`socks5_mihomo_manage: false`) и включаются в host_vars соответствующего
+хоста — на каждом хосте выполняется только включённая.
 
 ## Что делает роль nas-host
 
@@ -173,6 +177,7 @@ ansible-playbook -i inventory/hosts playbook.yml --tags nut
 ansible-playbook -i inventory/hosts playbook.yml --tags socks5-tunnel
 ansible-playbook -i inventory/hosts playbook.yml --tags socks5-mihomo
 ansible-playbook -i inventory/hosts playbook.yml --tags socks5-server
+ansible-playbook -i inventory/hosts playbook.yml --tags socks5-guard
 ```
 
 Те же команды короче через [`just`](https://github.com/casey/just) (см. `justfile`, рецепты как в
@@ -191,12 +196,14 @@ just nut
 just socks5-tunnel
 just socks5-mihomo
 just socks5-server
-just socks5              # вся роль: сервер на VPS + туннели и mihomo на NAS
+just socks5-guard
+just socks5              # вся роль: сервер и guard на VPS + туннели и mihomo на NAS
 # extra_args пробрасываются как есть, например:
 just nut --ask-vault-pass
 just socks5-tunnel --ask-vault-pass
 just socks5-mihomo --ask-vault-pass
 just socks5-server --ask-vault-pass
+just socks5-guard --ask-vault-pass
 just socks5 --ask-vault-pass
 ```
 
@@ -240,7 +247,11 @@ dockerd/containerd (127.0.0.1:7890, HTTP, без кредов) ─┤
   группы `proxy_servers`, тег `socks5-tunnel`, включается
   `socks5_tunnel_manage` — см. «Туннели и mihomo на NAS»;
 - **mihomo** — на NAS: единая точка входа с fallback-группой, тег
-  `socks5-mihomo`, включается `socks5_mihomo_manage` — там же.
+  `socks5-mihomo`, включается `socks5_mihomo_manage` — там же;
+- **guard порта** — на VPS: iptables в `DOCKER-USER`, пускает к
+  TCP/44135 только loopback/docker-сети + whitelist из host_vars, тег
+  `socks5-guard`, включается `socks5_guard_manage` — см. «Guard порта
+  SOCKS5 на VPS».
 
 Имена VPS нейтральные: `socks5-1`, `socks5-2`, … (`ansible_host` —
 `socks5-N.lightnode.ru` из split-DNS роутера). `proxy.lightnode.ru`
@@ -506,6 +517,65 @@ mihomo берёт его из hostvars хостов группы.
 сканеры) прокси недоступен в принципе — connection refused. Вход
 возможен только через ssh-туннель с NAS (см. «Туннели и mihomo на NAS»)
 или локально на самом VPS.
+
+### Guard порта SOCKS5 на VPS (тег socks5-guard)
+
+Amnezia-контейнер публикует SOCKS5 на `0.0.0.0:44135`, поэтому порт
+виден снаружи. Guard ставит правила iptables в цепочку `DOCKER-USER`
+(Docker пропускает `FORWARD` через неё первой — внешний трафик к
+опубликованному порту отсекается до `DOCKER`-цепочки) и применяет их
+oneshot-юнитом `socks5-guard.service` (`After=docker.service
+network-online.target`, `RemainAfterExit=yes`) через идемпотентный
+скрипт `/usr/local/sbin/socks5-guard.sh`:
+
+- `RELATED,ESTABLISHED` — `ACCEPT` (живые соединения не рвутся);
+- `ACCEPT` на TCP/44135 из каждого источника
+  `socks5_guard_allow_sources_default` (`127.0.0.0/8` — локальная нога
+  `docker-proxy`/туннель, `172.16.0.0/12` — docker-сети) и
+  `socks5_guard_allow_sources_custom` (per-host whitelist из host_vars);
+- `DROP` всего остального на TCP/44135;
+- `RETURN` в конце цепочки.
+
+Включение — в `inventory/host_vars/socks5-N/vars.yml` каждого VPS:
+
+```yaml
+socks5_guard_manage: true
+socks5_guard_allow_sources_custom:
+  - "95.139.92.86/32"   # статический домашний IP (прямой доступ к SOCKS5)
+```
+
+Без `socks5_guard_manage` guard на хосте не трогается; пустой итоговый
+`socks5_guard_allow_sources` валит прогон с ошибкой (иначе guard закрыл
+бы доступ и локальному docker-proxy, и туннелю с NAS). При изменении
+скрипта или юнита роль делает `daemon-reload` и рестартует oneshot —
+правила переприменяются идемпотентно (`iptables -C ... || iptables -I
+...`). Порт и пути настраиваются `socks5_guard_port`
+(`44135`), `socks5_guard_script_path`
+(`/usr/local/sbin/socks5-guard.sh`), `socks5_guard_unit_name`
+(`socks5-guard.service`).
+
+**IPv6:** отдельный блок включается только если у хоста есть глобальный
+IPv6 (`ip -6 addr show scope global` непуст). Тогда те же правила
+ставятся в `ip6tables` (`DOCKER-USER` + переход из `FORWARD`) с
+разрешением `::1/128` и `fc00::/7` и `DROP` остального на порт;
+отдельного whitelist для IPv6 нет. Сейчас глобального IPv6 на VPS нет —
+блок не срабатывает.
+
+**Удаление вручную:**
+
+```bash
+systemctl disable --now socks5-guard.service
+iptables -F DOCKER-USER && iptables -A DOCKER-USER -j RETURN
+ip6tables -F DOCKER-USER && ip6tables -A DOCKER-USER -j RETURN  # если создавались v6-правила
+rm -f /etc/systemd/system/socks5-guard.service /usr/local/sbin/socks5-guard.sh
+systemctl daemon-reload
+```
+
+Проверка: `iptables -S DOCKER-USER` содержит `ACCEPT` для whitelist'а и
+`-p tcp -m tcp --dport 44135 -j DROP`, `systemctl is-active
+socks5-guard.service` — `active`, `systemctl is-enabled` — `enabled`.
+Снаружи порт 44135 должен быть недоступен с неразрешённых адресов
+(connect блокируется/таймаутится) и отвечать с разрешённых.
 
 ### Проверки SOCKS5 server
 

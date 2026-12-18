@@ -49,5 +49,8 @@ socks5-mihomo *extra_args: (run-tags "socks5-mihomo" extra_args)
 # Self-provisions the SOCKS5 proxy server on the VPS (Docker + 3proxy container, loopback-only port, retires the legacy Amnezia container) — see README
 socks5-server *extra_args: (run-tags "socks5-server" extra_args)
 
-# Full socks5 role in one go: server on every VPS + tunnels and mihomo on the NAS (each host skips its disabled half) — see README
-socks5 *extra_args: (run-tags "socks5-tunnel,socks5-mihomo,socks5-server" extra_args)
+# Installs the SOCKS5 port guard on the VPS (iptables DOCKER-USER: allow loopback/docker networks + per-host whitelist, drop everything else to TCP/44135) — see README
+socks5-guard *extra_args: (run-tags "socks5-guard" extra_args)
+
+# Full socks5 role in one go: server + guard on every VPS, tunnels and mihomo on the NAS (each host skips its disabled half) — see README
+socks5 *extra_args: (run-tags "socks5-tunnel,socks5-mihomo,socks5-server,socks5-guard" extra_args)
