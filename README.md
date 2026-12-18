@@ -6,26 +6,34 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
 - **`nas-host`** — уровень ОС на NAS: Docker daemon, sysctl,
   `/etc/hosts`, fallback DNS, fail2ban, UPS (NUT).
 - **`socks5`** — SOCKS5 на обеих сторонах: сервер (контейнер 3proxy на
-  VPS) и самолечащийся SSH-туннель с NAS. Плейбук вешает роль на оба
-  плея, на каждом хосте выполняется только включённая флагом половина
-  (`socks5_server_manage` / `socks5_tunnel_manage`). Подробности — в
-  разделе «SOCKS5 (роль socks5)».
+  каждом VPS из группы `proxy_servers`), самолечащиеся SSH-туннели с NAS
+  (по одному на VPS) и mihomo-failover (`socks5-failover`: туннели →
+  `DIRECT`) как единая точка входа для мостов Matrix и dockerd. Плейбук
+  вешает роль на оба плея, на каждом хосте выполняется только включённая
+  флагом половина (`socks5_server_manage` / `socks5_tunnel_manage` /
+  `socks5_mihomo_manage`). Подробности — в разделе «SOCKS5 (роль socks5)».
 
 ## Структура плейбуков
 
-В `playbook.yml` два плея, VPS идёт первым — сервер готов раньше, чем
-туннель на NAS поднимется:
+В `playbook.yml` два плея, VPS идёт первым — серверы готовы раньше, чем
+туннели на NAS поднимутся:
 
 1. **VPS (`proxy_servers`)** — роль `socks5`, серверная половина:
    Docker (если его нет), конфиг 3proxy, контейнер `socks5-proxy`
    (порт публикуется только на loopback), удаление legacy
-   amnezia-контейнера.
+   amnezia-контейнера. Хостов в группе может быть несколько
+   (`socks5-1`, `socks5-2`, …) — на каждом свой `socks5-proxy`, пароль
+   общий (берётся из host_vars VPS-хостов).
 2. **NAS (`nas_servers`)** — роль `nas-host` (уровень ОС) + роль
-   `socks5`, туннельная половина: юнит `matrix-socks5-tunnel.service`.
+   `socks5`: ssh-туннели `matrix-socks5-tunnel@<vps>.service` на каждый
+   хост `proxy_servers`, compat-алиас `matrix-socks5-tunnel.service` (на
+   это имя ссылаются мосты) и `mihomo.service` (fallback + слушатели
+   44135 для мостов и 7890 для dockerd).
 
 Обе половины роли `socks5` по умолчанию выключены (`socks5_server_manage`
-/ `socks5_tunnel_manage: false`) и включаются в host_vars
-соответствующего хоста — на каждом хосте выполняется только включённая.
+/ `socks5_tunnel_manage` / `socks5_mihomo_manage: false`) и включаются в
+host_vars соответствующего хоста — на каждом хосте выполняется только
+включённая.
 
 ## Что делает роль nas-host
 
@@ -106,9 +114,12 @@ ansible-playbook -i inventory/hosts playbook.yml --ask-vault-pass
 
 Пароль SOCKS5-прокси хранится так же: `secret_socks5_server_password`
 за vault, `socks5_server_password: "{{ secret_socks5_server_password }}"`
-в host_vars **proxy-хоста**. Он ДОЛЖЕН совпадать с паролем мостов в
-matrix-плейбуке (`secret_matrix_bridge_socks5_password`) — иначе мосты
-через туннель не авторизуются.
+в host_vars **VPS-хоста** (`inventory/host_vars/socks5-1/vars.yml`, у
+каждого дополнительного `socks5-N` — свой). Он ДОЛЖЕН совпадать с
+паролем мостов в matrix-плейбуке (`secret_matrix_bridge_socks5_password`)
+— иначе мосты через mihomo не авторизуются. На NAS mihomo берёт пароль
+из hostvars хостов `proxy_servers` (все VPS должны иметь одинаковый
+пароль — роль упадёт с понятной ошибкой, если они разойдутся).
 
 ## Бэкапы (postgres_backup, mash + mdad)
 
@@ -156,6 +167,7 @@ ansible-playbook -i inventory/hosts playbook.yml --tags dns-fallback
 ansible-playbook -i inventory/hosts playbook.yml --tags fail2ban
 ansible-playbook -i inventory/hosts playbook.yml --tags nut
 ansible-playbook -i inventory/hosts playbook.yml --tags socks5-tunnel
+ansible-playbook -i inventory/hosts playbook.yml --tags socks5-mihomo
 ansible-playbook -i inventory/hosts playbook.yml --tags socks5-server
 ```
 
@@ -173,11 +185,13 @@ just dns-fallback
 just fail2ban
 just nut
 just socks5-tunnel
+just socks5-mihomo
 just socks5-server
-just socks5              # обе половины роли: сервер на VPS + туннель на NAS
+just socks5              # вся роль: сервер на VPS + туннели и mihomo на NAS
 # extra_args пробрасываются как есть, например:
 just nut --ask-vault-pass
 just socks5-tunnel --ask-vault-pass
+just socks5-mihomo --ask-vault-pass
 just socks5-server --ask-vault-pass
 just socks5 --ask-vault-pass
 ```
@@ -192,63 +206,206 @@ ssh root@nas 'systemctl restart docker'   # в удобное время
 
 ## SOCKS5 (роль socks5)
 
-SOCKS5-прокси для мостов Matrix (telegram, whatsapp) обслуживается
-ролью `socks5` на обеих сторонах (см. «Структура плейбуков» выше):
+SOCKS5-прокси для мостов Matrix (telegram, whatsapp) и docker pull
+обслуживается ролью `socks5` на обеих сторонах (см. «Структура плейбуков»
+выше). Архитектура — цепочка с failover:
 
-- **сервер** — на VPS: контейнер `socks5-proxy` (3proxy), тег
-  `socks5-server`, включается `socks5_server_manage` в host_vars
-  proxy-хоста — см. «Сервер на VPS» ниже;
-- **туннель** — на NAS: юнит `matrix-socks5-tunnel.service`, тег
-  `socks5-tunnel`, включается `socks5_tunnel_manage` в host_vars
-  nas-хоста — см. «Туннель на NAS» ниже.
+```
+мосты Matrix (172.21.0.1:44135, SOCKS5 + пароль) ─┐
+dockerd/containerd (127.0.0.1:7890, HTTP, без кредов) ─┤
+                                                      ▼
+                                       mihomo (NAS), fallback-группа socks5-failover
+                                                      │  порядок: socks5-1 → socks5-2 → … → DIRECT
+                         ┌────────────────────────────┼────────────────────────────┐
+                         ▼                            ▼                            ▼
+        ssh-туннель 127.0.0.1:45101      ssh-туннель 127.0.0.1:45102        (если все мертвы)
+        matrix-socks5-tunnel@socks5-1    matrix-socks5-tunnel@socks5-2          DIRECT
+                         ▼                            ▼
+        VPS socks5-1 127.0.0.1:44135      VPS socks5-2 127.0.0.1:44135
+        (3proxy в контейнере socks5-proxy)(3proxy в контейнере socks5-proxy)
+```
+
+- **сервер** — на каждом VPS из группы `proxy_servers`: контейнер
+  `socks5-proxy` (3proxy), тег `socks5-server`, включается
+  `socks5_server_manage` в host_vars VPS-хоста — см. «Сервер на VPS»;
+- **туннели** — на NAS: по одному systemd-инстансу
+  `matrix-socks5-tunnel@<inventory_hostname>.service` на каждый хост
+  группы `proxy_servers`, тег `socks5-tunnel`, включается
+  `socks5_tunnel_manage` — см. «Туннели и mihomo на NAS»;
+- **mihomo** — на NAS: единая точка входа с fallback-группой, тег
+  `socks5-mihomo`, включается `socks5_mihomo_manage` — там же.
+
+Имена VPS нейтральные: `socks5-1`, `socks5-2`, … (`ansible_host` —
+`socks5-N.lightnode.ru` из split-DNS роутера). `proxy.lightnode.ru`
+больше не используется: у каждого сервера своё имя, а переключение между
+ними делает mihomo, а не смена DNS-записи.
 
 Мосты в matrix-docker-ansible-deploy ходят в
-`socks5://...@172.21.0.1:44135` и привязаны к юниту через systemd
+`socks5h://proxy_user:<пароль>@172.21.0.1:44135` и привязаны к юниту
+`matrix-socks5-tunnel.service` через systemd
 (`matrix_bridge_mautrix_*_systemd_required_services_list_custom:
-[matrix-socks5-tunnel.service]` в host_vars matrix-плейбука) — туннель
-поднимается раньше мостов и уносит их с собой при рестарте.
+[matrix-socks5-tunnel.service]` в host_vars matrix-плейбука). Имя юнита
+сохранено (compat-алиас, см. ниже), пароль и URL мостов не меняются —
+matrix-плейбук трогать не нужно. UFW на NAS пускает
+`172.21.0.0/16` к порту 44135.
 
-### Туннель на NAS (тег socks5-tunnel)
-
-Единый SSH-туннель к SOCKS5-прокси на VPS (серверная половина роли —
-контейнер `socks5-proxy`, см. «Сервер на VPS» ниже) для мостов Matrix.
+### Туннели и mihomo на NAS (теги socks5-tunnel / socks5-mihomo)
 
 Включение — в `inventory/host_vars/nas/vars.yml`:
 
 ```yaml
 socks5_tunnel_manage: true
-socks5_tunnel_vps_host: "proxy.lightnode.ru"   # имя из split-DNS роутера, указывает на VPS с прокси
+socks5_mihomo_manage: true
 ```
 
-Потом `just socks5-tunnel --ask-vault-pass`. При первом запуске роль:
+Список VPS берётся из группы `[proxy_servers]` в `inventory/hosts`
+(адрес/порт/юзер SSH — из `ansible_host`/`ansible_port`/`ansible_user`
+каждого хоста; `socks5_tunnel_vps_host` удалена). Туннель i (0-based)
+слушает только `127.0.0.1:{{ socks5_tunnel_backend_base_port + i }}`
+(45101, 45102, …) — его единственный потребитель локальный mihomo.
 
-- генерирует Ed25519-ключ `socks5_tunnel_key_path`
+Что делает тег `socks5-tunnel`:
+
+- генерирует один Ed25519-ключ `socks5_tunnel_key_path`
   (`/root/.ssh/id_ed25519_socks5_tunnel`), если его ещё нет; существующий
-  (например, от ручной настройки) переиспользуется как есть
-- читает публичную часть ключа и добавляет её на VPS в
-  `~/.ssh/authorized_keys` с опциями `restrict,port-forwarding`, если
-  её там ещё нет — такой ключ годится только на форвардинг портов,
-  команды по нему выполнить нельзя
-- добавляет правило `ufw allow from 172.21.0.0/16 to any port 44135 proto tcp`
-  — Docker-контейнеры пускают к слушателю туннеля (если ufw установлен)
-- останавливает, выключает и удаляет ручной юнит
-  `amnezia-socks5-tunnel.service` (если был), заменяя его рольным
-  `matrix-socks5-tunnel.service`
+  переиспользуется как есть;
+- читает публичную часть ключа и добавляет её на КАЖДЫЙ VPS группы в
+  `~/.ssh/authorized_keys` с опциями `restrict,port-forwarding` (ключ
+  годится только на форвардинг портов, команды по нему выполнить нельзя).
+  Шаг идёт РАНЬШЕ любых изменений на NAS: битый DNS/SSH любого VPS валит
+  прогон до того, как будет тронут текущий туннель;
+- добавляет/проверяет правило `ufw allow from 172.21.0.0/16 to any port
+  44135 proto tcp comment 'matrix-socks5-tunnel'` (теперь это слушатель
+  mihomo, через который ходят мосты; если ufw не установлен — пропуск);
+- останавливает/выключает/удаляет ручной юнит
+  `amnezia-socks5-tunnel.service`, если был;
+- на месте старого единого `matrix-socks5-tunnel.service` (ssh с
+  `-L 172.21.0.1:44135`) ставит **compat-алиас**: `Type=oneshot`,
+  `RemainAfterExit=yes`, без `ExecStart`, `Requires=mihomo.service` —
+  имя нужно мостам в matrix-плейбуке, реальную работу делают инстансы
+  туннелей + mihomo. Старый ssh-юнит останавливается до перезаписи,
+  чтобы освободить порт 44135;
+- рендерит `/etc/matrix-socks5-tunnel/<vps>.env` (0600, каталог 0700) на
+  каждый VPS и шаблонный юнит `matrix-socks5-tunnel@.service`
+  (`Restart=always`, `RestartSec=10`, keepalive `ServerAliveInterval=30`
+  `CountMax=3`, `StrictHostKeyChecking=accept-new`); включает и
+  стартует каждый инстанс, а инстансы VPS, убранных из `proxy_servers`,
+  останавливает/выключает и чистит их env-файлы;
+- ждёт `systemctl is-active` и слушатель на `127.0.0.1:<порт>` каждого
+  инстанса.
 
-**⚠️ Авторизация ключа выполняется на управляющей машине** (машина, с
-которой запускается ansible), а не на NAS: ключ туннеля ограничен
-`restrict,port-forwarding` и выполнить команду не может, а root на NAS
-рабочего ключа к VPS не имеет. Нужен обычный SSH-доступ с управляющей
-машины на VPS под своим админским ключом (`ssh root@<vps>` работает
-без пароля) — иначе шаг упадёт с `Permission denied`.
+Что делает тег `socks5-mihomo`:
 
-**⚠️ Управляющая машина должна резолвить зону lightnode.ru**: имя
-`socks5_tunnel_vps_host` известно только split-DNS роутера
-(dnsmasq), публичные резолверы его не отдают. Настрой systemd-resolved
-управляющей машины один раз — доменная зона `~lightnode.ru` ходит в
-роутер, всё остальное остаётся на текущих резолверах (см. раздел
-«Настройка управляющей машины» ниже). Авторизация ключа идёт по имени
-`socks5_tunnel_vps_host` — без хардкода IP в переменных.
+- проверяет версию бинарника `/usr/local/bin/mihomo`; если его нет или
+  версия не `socks5_mihomo_version` (`v1.19.35`) — скачивает релиз
+  `mihomo-linux-amd64-<версия>.gz` с GitHub, распаковывает и атомарно
+  подменяет бинарник (при ошибке скачивания падает с инструкцией для
+  ручного скачивания, а не продолжает молча);
+- рендерит `/etc/mihomo/config.yaml` (0600, каталог 0700, `no_log` —
+  внутри пароль), см. «Конфиг mihomo» ниже;
+- ставит юнит `mihomo.service` (`Type=simple`, `ExecStart=<бинарник> -d
+  /etc/mihomo`, `Restart=on-failure`, `RestartSec=5`,
+  `After=network-online.target docker.service`), валидирует конфиг
+  `mihomo -t` ДО рестарта, включает/стартует (или рестартует при
+  изменении конфига/юнита/бинарника) и запускает compat-алиас
+  `matrix-socks5-tunnel.service`;
+- кладёт под управление роли drop-in'ы
+  `/etc/systemd/system/{docker,containerd}.service.d/http-proxy.conf`:
+  `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7890`, `NO_PROXY` — локалка
+  и приватные сети; без `After`/`Wants=mihomo.service` (иначе цикл с
+  `mihomo.service`, у которого `After=docker.service`);
+- при изменении drop-in'ов делает `daemon-reload` и **последовательный**
+  рестарт: сначала `containerd`, потом `docker`;
+- проверяет `systemctl is-active mihomo`, слушатели
+  `127.0.0.1:7890` и `0.0.0.0:44135`.
+
+**Порядок загрузки:** `docker` → `mihomo` (`After=docker.service`) →
+юниты мостов (`Require` compat-алиас → `Requires=mihomo.service`).
+Пока mihomo не стартовал, docker не может тянуть образы, но загрузка не
+зависает (цикла зависимостей нет).
+
+**⚠️ Не перезапускай containerd и docker одной командой**:
+`systemctl restart containerd docker` на этом хосте (systemd 257) вешает
+multi-queue рестарт в дедлок. Только раздельно:
+`systemctl restart containerd && systemctl restart docker`. Роль делает
+именно так (два отдельных handler'а подряд).
+
+**⚠️ Первая миграция перезапускает docker/containerd**: ручные drop-in'ы
+(с `After=mihomo.service`) отличаются от рольных, поэтому первый прогон
+`just socks5-mihomo` перезапишет их и перезапустит containerd и docker
+(контейнеры кратковременно встанут). Дальше шаблон стабилен — рестартов
+нет. Конфиг `config.yaml` тоже перезаписывается (mode 600), старый
+ручной конфиг заменится.
+
+### Конфиг mihomo
+
+`/etc/mihomo/config.yaml` (пароль — из hostvars VPS-хостов):
+
+```yaml
+mixed-port: 7890                 # HTTP+SOCKS на 127.0.0.1 (dockerd, без пароля)
+bind-address: 127.0.0.1
+allow-lan: false
+ipv6: false
+mode: rule
+log-level: warning
+authentication:                  # общая авторизация http/socks-инбаундов
+  - "proxy_user:<пароль>"
+skip-auth-prefixes:              # loopback без пароля (dockerd), мосты — с паролем
+  - 127.0.0.1/8
+  - ::1/128
+listeners:
+  - name: matrix-bridges
+    type: socks                   # без users → наследует authentication
+    port: 44135
+    listen: 0.0.0.0
+proxies:                         # по одному на VPS, имя = inventory hostname
+  - name: socks5-1
+    type: socks5
+    server: 127.0.0.1
+    port: 45101                  # socks5_tunnel_backend_base_port + индекс
+    username: proxy_user
+    password: "<пароль>"
+proxy-groups:
+  - name: socks5-failover
+    type: fallback
+    proxies: [socks5-1, DIRECT]  # туннели по порядку списка, DIRECT последним
+    url: https://cp.cloudflare.com/generate_204
+    interval: 30
+rules:
+  - MATCH,socks5-failover
+```
+
+Схема проверена по документации и исходникам mihomo v1.19.35
+(`wiki.metacubex.one/en/config/inbound/listeners/socks/`, `docs/config.yaml`):
+`users` в socks-listener'е не задан → наследуется глобальный
+`authentication`; `skip-auth-prefixes` отключает пароль для 127.0.0.1/8
+и ::1/128. Docker-порт отдаёт `mixed-port` (отдельный listener на 7890
+был бы конфликтом bind'а того же порта); `listen: 0.0.0.0` у listener'а
+работает независимо от `allow-lan` (тот управляет только
+`port`/`socks-port`/`mixed-port`).
+
+### Добавление VPS и поведение при сбоях (rotation)
+
+- **Один VPS в `[proxy_servers]`:** пока он жив — трафик идёт через него;
+  умер — fallback-группа уходит на `DIRECT` (прямой выход NAS), ошибок
+  нет.
+- **Несколько VPS:** порядок в группе = приоритет. mihomo health-check'ит
+  `https://cp.cloudflare.com/generate_204` каждые 30 с и берёт первый
+  живой по порядку; все мертвы — `DIRECT`; восстановился более
+  приоритетный — возвращается на него. Отдельной «ротации» нет:
+  добавление/удаление сервера — это просто правка списка.
+- **Добавить сервер `socks5-2`:**
+  1. строка в `inventory/hosts`: `socks5-2 ansible_host=socks5-2.lightnode.ru ansible_user=root ansible_port=22`;
+  2. `inventory/host_vars/socks5-2/vars.yml` (как у `socks5-1`:
+     `socks5_server_manage: true`, `socks5_server_password:
+     "{{ secret_socks5_server_password }}"` — тот же пароль, что у мостов);
+  3. запись `socks5-2.lightnode.ru` в OpenWrt Hosts (dnsmasq);
+  4. `just socks5 --ask-vault-pass` — серверная половина поднимет 3proxy
+     на новом VPS, туннельная авторизует ключ и добавит инстанс
+     `matrix-socks5-tunnel@socks5-2`, mihomo перегенерирует конфиг с новым
+     прокси в fallback-группе.
+- **Удалить сервер:** убрать строку из `[proxy_servers]` и запустить
+  плейбук — роль остановит/выключит инстанс и удалит его env-файл.
 
 ### Настройка управляющей машины (один раз)
 
@@ -262,41 +419,21 @@ Domains=~lightnode.ru
 ```
 
 `systemctl restart systemd-resolved` и проверка: `resolvectl query
-proxy.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` продолжает
+socks5-1.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` продолжает
 резолвиться через публичные резолверы.
 
-### Смена прокси-сервера
-
-`proxy.lightnode.ru` — единое имя всей прокси-инфраструктуры: ОДНА
-запись в OpenWrt Hosts обслуживает туннель для ОБЕИХ мостов (telegram и
-whatsapp). Туннель держит ОДНО ssh-соединение и сам не переподключается
-к новому серверу — смена сервера это:
-
-1. правь запись `proxy.lightnode.ru` в OpenWrt Hosts (dnsmasq) на IP
-   нового сервера;
-2. запусти плейбук (`just install-all --ask-vault-pass`) — серверная
-   половина роли `socks5` (тег `socks5-server`) сама поставит на VPS
-   Docker (если нет) и SOCKS5 с теми же кредами и портом 44135, удалит
-   legacy-контейнер Amnezia, а туннельная половина (тег
-   `socks5-tunnel`) переавторизует ключ туннеля в `authorized_keys`
-   нового сервера — ноль ручных команд (см. «Сервер на VPS» выше);
-3. туннель переподключается сам: keepalive (`ServerAliveInterval=30`,
-   `CountMax=3`) замечает мёртвый сервер за ~90 секунд, `Restart=always`
-   перезапускает юнит, ssh устанавливает новое соединение с новым IP
-   (known_hosts матчится по имени, new host key принимается через
-   `StrictHostKeyChecking=accept-new`). Хочешь мгновенно —
-   `ssh root@nas.lan -p 49222 systemctl restart matrix-socks5-tunnel`.
-
-Запись `tgp.lightnode.ru` устарела — можно удалить: telegram-мост больше
-не использует mtproxy (MTProxy-контейнер остаётся только как прокси для
-телефона, телефон ссылается на него tg://proxy-ссылкой по сырому IP —
-DNS ему не нужен).
+**⚠️ Авторизация ключа выполняется на управляющей машине** (машина, с
+которой запускается ansible), а не на NAS: ключ туннеля ограничен
+`restrict,port-forwarding` и выполнить команду не может, а root на NAS
+рабочего ключа к VPS не имеет. Нужен обычный SSH-доступ с управляющей
+машины на каждый VPS под своим админским ключом (`ssh root@socks5-N.lightnode.ru`
+работает без пароля) — иначе шаг упадёт с `Permission denied`.
 
 ### Сервер на VPS (3proxy, тег socks5-server)
 
 Плея `proxy_servers` в `playbook.yml` (идёт ПЕРЕД NAS-плеем — VPS
-готов раньше, чем туннель поднимется) сама разворачивает SOCKS5 на
-VPS. Что делает тег `socks5-server`:
+готовы раньше, чем туннели поднимутся) сама разворачивает SOCKS5 на
+каждом VPS группы. Что делает тег `socks5-server`:
 
 - проверяет наличие Docker и, если его нет (свежий сервер), ставит
   `docker.io` через apt (Debian/Ubuntu) и включает сервис; на других
@@ -316,7 +453,8 @@ VPS. Что делает тег `socks5-server`:
   (`ss -tlnp sport = :44135`) и функциональный curl через
   `127.0.0.1:44135` с кредами из vault (ожидался HTTP 3xx).
 
-Включение — в `inventory/host_vars/proxy/vars.yml`:
+Включение — в `inventory/host_vars/socks5-1/vars.yml` (и в host_vars
+каждого дополнительного `socks5-N`):
 
 ```yaml
 socks5_server_manage: true
@@ -325,7 +463,9 @@ socks5_server_password: "{{ secret_socks5_server_password }}"
 
 **⚠️ Пароль ДОЛЖЕН совпадать с паролем мостов в matrix-плейбуке**
 (`secret_matrix_bridge_socks5_password` в host_vars
-`matrix.lightnode.ru`) — иначе мосты через туннель не авторизуются.
+`matrix.lightnode.ru`) — иначе мосты через mihomo не авторизуются.
+На всех VPS группы `proxy_servers` пароль должен быть одинаковым:
+mihomo берёт его из hostvars хостов группы.
 
 **⚠️ Красеплой SOCKS5 через Amnezia-приложение теперь конфликтует**:
 приложение пересоздаёт контейнер `amnezia-socks5proxy` с публикацией
@@ -336,8 +476,8 @@ SOCKS5 через приложение больше не нужно — плей
 
 **⚠️ Порт публикуется только на `127.0.0.1`**: снаружи VPS (интернет,
 сканеры) прокси недоступен в принципе — connection refused. Вход
-возможен только через ssh-туннель с NAS (см. «Туннель на NAS») или
-локально на самом VPS.
+возможен только через ssh-туннель с NAS (см. «Туннели и mihomo на NAS»)
+или локально на самом VPS.
 
 ### Проверки SOCKS5 server
 
@@ -359,8 +499,9 @@ docker restart socks5-proxy
 не даёт mismatch'а; первая встреча с новым сервером закрывается
 `StrictHostKeyChecking=accept-new`; а если запись в Hosts неправильная
 или временно битая — получишь чистую ошибку авторизации/соединения в
-`journalctl -u matrix-socks5-tunnel` (лечится правкой записи), а не
-локап NAS.
+`journalctl -u matrix-socks5-tunnel@socks5-1` (лечится правкой записи),
+а не локап NAS. При этом mihomo health-check'ом уведёт трафик на
+следующий VPS или DIRECT.
 
 ## Проверки после применения
 
@@ -404,12 +545,28 @@ journalctl -t nut
 # Снапшоты состояния UPS (tag nut-status, каждые 30 с):
 journalctl -t nut-status
 
-# SOCKS5 tunnel:
-ss -tlnp sport = :44135
-# должен быть LISTEN на 172.21.0.1:44135
+# SOCKS5 tunnels (инстансы по одному на VPS):
+ss -tlnp | grep -E '127\.0\.0\.1:4510[0-9]'
+# LISTEN на 127.0.0.1:45101 (socks5-1), 45102 (socks5-2), ...
+systemctl status 'matrix-socks5-tunnel@*'
+# все инстансы active (running); логи — journalctl -u matrix-socks5-tunnel@socks5-1
 
+# mihomo (NAS): слушатели для мостов и dockerd + active:
+ss -tlnp sport = :44135
+# LISTEN на 0.0.0.0:44135 (SOCKS5 для мостов, с паролем)
+ss -tlnp sport = :7890
+# LISTEN на 127.0.0.1:7890 (HTTP для dockerd, без пароля)
+systemctl status mihomo
+# active (running); лог — journalctl -u mihomo
+
+# compat-алиас (на него ссылаются мосты в matrix-плейбуке):
 systemctl status matrix-socks5-tunnel
-# должно быть active (running); при рестартах смотри journalctl -u matrix-socks5-tunnel
+# active (exited), Requires=mihomo.service
+
+# Функциональная проверка через мостовой порт (с кредами):
+curl -sS --socks5-hostname "proxy_user:<пароль>@172.21.0.1:44135" \
+  https://cp.cloudflare.com/generate_204 -o /dev/null -w '%{http_code}\n'
+# 204; без кредов — отказ авторизации
 
 # SOCKS5 server (на VPS) — см. раздел «Проверки SOCKS5 server»:
 ss -tlnp sport = :44135
@@ -425,12 +582,13 @@ ss -tlnp sport = :44135
   (публичные DNS, generic bantime/maxretry, generic порт/имена
   контейнеров). Не содержат ничьих реальных доменов/IP/портов —
   коммитятся как есть в публичный nas-host репозиторий.
-- **`inventory/hosts`** — адреса и порты SSH хостов `nas` и `proxy`
-  (формат INI, как в mash-playbook/mdad).
+- **`inventory/hosts`** — адреса и порты SSH хостов `nas` и
+  `socks5-1`, `socks5-2`, … (группа `[proxy_servers]`, формат INI, как в
+  mash-playbook/mdad).
 - **`inventory/host_vars/nas/vars.yml`** — остальные реальные данные
   NAS (DNS, домены, fail2ban whitelist).
-- **`inventory/host_vars/proxy/vars.yml`** — данные VPS с SOCKS5
-  (пароль прокси за ansible-vault).
+- **`inventory/host_vars/socks5-N/vars.yml`** — данные каждого VPS с
+  SOCKS5 (пароль прокси за ansible-vault, один и тот же на всех).
 
 Оба живут в отдельном приватном git-репозитории `inventory/` (см.
 «Использование» выше), в публичный nas-host не попадают.
@@ -478,12 +636,24 @@ ss -tlnp sport = :44135
 - `socks5_server_image` — образ 3proxy (`3proxy/3proxy:0.9.5`; при смене тега контейнер пересоздаётся)
 - `socks5_server_dns` — upstream DNS для 3proxy (`1.1.1.1`, `8.8.8.8`)
 - `socks5_server_legacy_container_name` — legacy-контейнер Amnezia (`amnezia-socks5proxy`; удаляется идемпотентно, файлы `/opt/amnezia` не трогаются)
-- `socks5_tunnel_manage` — включить туннель к SOCKS5-прокси на VPS (по умолчанию `false`)
-- `socks5_tunnel_vps_host` — VPS с прокси и SSH (имя из split-DNS роутера или IP; пусто — тег упадёт с понятной ошибкой)
-- `socks5_tunnel_vps_user` / `socks5_tunnel_vps_ssh_port` — SSH-учётка и порт на VPS (`root`, `22`)
-- `socks5_tunnel_local_address` — локальный адрес слушателя (`172.21.0.1` — Docker bridge gateway)
-- `socks5_tunnel_local_port` — локальный порт слушателя (`44135`)
+- `socks5_tunnel_manage` — включить ssh-туннели ко ВСЕМ VPS из группы `proxy_servers` (по умолчанию `false`; на NAS)
+- `socks5_tunnel_backend_base_port` — базовый локальный порт туннелей (`45101`; тунель i слушает `127.0.0.1:<base + i>`, потребитель — mihomo)
+- `socks5_tunnel_local_address` — локальный адрес слушателей туннелей (`127.0.0.1` — только loopback)
+- `socks5_tunnel_vps_user` / `socks5_tunnel_vps_ssh_port` — фолбэк SSH-учётки/порта, если у хоста в inventory/hosts не заданы `ansible_user`/`ansible_port` (`root`, `22`)
 - `socks5_tunnel_target` — SOCKS5-эндпоинт на VPS, куда форвардит туннель (`127.0.0.1:44135`)
-- `socks5_tunnel_key_path` — путь к SSH-ключу туннеля (`/root/.ssh/id_ed25519_socks5_tunnel`)
-- `socks5_tunnel_unit_name` — имя systemd-юнита (`matrix-socks5-tunnel.service`; на это имя ссылаются мосты в matrix-плейбуке)
+- `socks5_tunnel_key_path` — путь к SSH-ключу туннелей, один на все VPS (`/root/.ssh/id_ed25519_socks5_tunnel`)
+- `socks5_tunnel_env_dir` — каталог EnvironmentFile инстансов (`/etc/matrix-socks5-tunnel/<vps>.env`, mode 0700/0600)
+- `socks5_tunnel_unit_template` — шаблонный юнит инстанса (`matrix-socks5-tunnel@.service`; инстанс = `matrix-socks5-tunnel@<inventory_hostname>.service`)
+- `socks5_tunnel_unit_name` — compat-алиас на прежнем имени (`matrix-socks5-tunnel.service`; на него ссылаются мосты в matrix-плейбуке: `Type=oneshot`, `RemainAfterExit=yes`, `Requires=mihomo.service`, без `ExecStart`)
 - `socks5_tunnel_legacy_unit_path` — ручной юнит для миграции (`/etc/systemd/system/amnezia-socks5-tunnel.service`; останавливается и удаляется при первом запуске)
+- `socks5_mihomo_manage` — включить mihomo-failover на NAS (по умолчанию `false`; включай в host_vars nas-хоста вместе с `socks5_tunnel_manage`)
+- `socks5_mihomo_version` — пиннутая версия бинарника mihomo (`v1.19.35`; при расхождении роль качает релиз `mihomo-linux-amd64-<версия>.gz` с GitHub)
+- `socks5_mihomo_release_base_url` — базовый URL релизов GitHub (`https://github.com/MetaCubeX/mihomo/releases/download`)
+- `socks5_mihomo_binary_path` — путь к бинарнику (`/usr/local/bin/mihomo`)
+- `socks5_mihomo_config_dir` / `socks5_mihomo_config_path` — каталог и файл конфига (`/etc/mihomo`, `/etc/mihomo/config.yaml`; 0700/0600, `no_log` — внутри пароль)
+- `socks5_mihomo_unit_name` — имя systemd-юнита (`mihomo.service`; `After=docker.service`)
+- `socks5_mihomo_docker_port` — loopback HTTP-порт для dockerd/containerd (`7890`, `mixed-port`, без пароля — `skip-auth-prefixes` на 127.0.0.1/8)
+- `socks5_mihomo_bridge_port` — SOCKS5-порт для мостов Matrix (`44135`, слушает `0.0.0.0`, с теми же кредами `proxy_user:<пароль>` — URL мостов не меняется)
+- `socks5_mihomo_healthcheck_url` / `socks5_mihomo_healthcheck_interval` — health-check fallback-группы (`https://cp.cloudflare.com/generate_204`, `30` с)
+- `socks5_mihomo_group_name` — имя fallback-группы в config.yaml (`socks5-failover`; прокси по порядку списка + `DIRECT` последним)
+- `socks5_mihomo_docker_no_proxy` — значение `NO_PROXY` в drop-in'ах docker/containerd (`localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12`)

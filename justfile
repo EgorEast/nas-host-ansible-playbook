@@ -2,7 +2,7 @@
 default:
     @{{ just_executable() }} --list --justfile {{ justfile() }}
 
-# Applies all host configuration (VPS SOCKS5 server, Docker DNS, sysctl, /etc/hosts, fallback DNS, fail2ban, nut, socks5 tunnel)
+# Applies all host configuration (VPS SOCKS5 servers, Docker DNS, sysctl, /etc/hosts, fallback DNS, fail2ban, nut, socks5 tunnels + mihomo)
 install-all *extra_args:
     ansible-playbook -i inventory/hosts playbook.yml {{ extra_args }}
 # Alias for install-all — nas-host has no separate setup/install stages, unlike mash-playbook/mdad
@@ -40,11 +40,14 @@ zram *extra_args: (run-tags "zram" extra_args)
 # Configures journald disk limits (SystemMaxUse=1G, 30-day retention)
 journald *extra_args: (run-tags "journald" extra_args)
 
-# Sets up the self-healing SSH tunnel NAS->VPS to the socks5-proxy container (used by the Matrix bridges) — see README
+# Sets up self-healing SSH tunnels NAS->every VPS in [proxy_servers] (matrix-socks5-tunnel@<host>) + the compat alias unit — see README
 socks5-tunnel *extra_args: (run-tags "socks5-tunnel" extra_args)
+
+# Configures mihomo failover on the NAS: dockerd HTTP proxy (127.0.0.1:7890), bridge SOCKS5 listener (0.0.0.0:44135), fallback group [tunnels..., DIRECT] — see README
+socks5-mihomo *extra_args: (run-tags "socks5-mihomo" extra_args)
 
 # Self-provisions the SOCKS5 proxy server on the VPS (Docker + 3proxy container, loopback-only port, retires the legacy Amnezia container) — see README
 socks5-server *extra_args: (run-tags "socks5-server" extra_args)
 
-# Both halves of the socks5 role in one go: server on the VPS + tunnel on the NAS (each host skips its disabled half) — see README
-socks5 *extra_args: (run-tags "socks5-tunnel,socks5-server" extra_args)
+# Full socks5 role in one go: server on every VPS + tunnels and mihomo on the NAS (each host skips its disabled half) — see README
+socks5 *extra_args: (run-tags "socks5-tunnel,socks5-mihomo,socks5-server" extra_args)
