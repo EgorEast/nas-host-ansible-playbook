@@ -64,3 +64,7 @@
   when: socks5_tunnel_manage
   tags: socks5-tunnel
 
+- name: Include mihomo failover proxy tasks
+  ansible.builtin.include_tasks: mihomo.yml
+  when: socks5_mihomo_manage
+  tags: socks5-mihomo

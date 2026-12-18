@@ -1,0 +1,284 @@
+---
+# mihomo (MetaCubeX/mihomo) на NAS — единая точка входа в SOCKS5-прокси
+# с автоматическим failover по всем VPS из группы proxy_servers.
+#
+# Зачем: раньше единственный ssh-туннель слушал 172.21.0.1:44135 и
+# форвардил в ОДИН VPS. Теперь туннели (tunnel.yml) слушают только
+# 127.0.0.1:45101, 45102… (по одному на VPS), а mihomo:
+#   - принимает HTTP на 127.0.0.1:7890 без пароля (skip-auth-prefixes
+#     127.0.0.1/8) — для dockerd/containerd (docker pull через прокси);
+#   - принимает SOCKS5 на 0.0.0.0:44135 с теми же логином/паролем, что
+#     были у 3proxy на VPS — URL мостов Matrix (socks5h://proxy_user:
+#     PASS@172.21.0.1:44135) не меняется;
+#   - маршрутизирует всё в fallback-группу [socks5-1, socks5-2…, DIRECT]:
+#     первый живой VPS по порядку, все мертвы — DIRECT (прямой выход NAS).
+#
+# Авторизация listener'ов (проверено по докам/исходникам mihomo
+# v1.19.35, wiki.metacubex.one/en/config/inbound/listeners/socks/ и
+# docs/config.yaml):
+#   - у `listeners` типа socks поле `users` НЕ задано → слушатель
+#     наследует глобальный `authentication`;
+#   - `skip-auth-prefixes` глобально отключает проверку пароля для
+#     перечисленных IP/подсетей (127.0.0.1/8, ::1/128) — dockerd ходит
+#     с loopback без кредов, контейнеры мостов приходят с 172.21.0.x
+#     (не в skip-списке) и обязаны предъявить proxy_user:пароль.
+
+# ─── Пароль: из host_vars VPS-хостов (тот же, что у 3proxy) ──────────
+# На NAS-плее host_vars прокси-хостов доступны через hostvars. Пароль
+# должен быть одинаковым на всех VPS (один и тот же
+# secret_matrix_bridge_socks5_password в matrix-плейбуке) — если вдруг
+# разошёлся, падаем сразу, а не собираем полурабочий конфиг.
+- name: Collect SOCKS5 server passwords from the VPS host_vars
+  ansible.builtin.set_fact:
+    socks5_mihomo_vps_passwords: >-
+      {{ socks5_mihomo_vps_passwords | default([]) + [
+        hostvars[item.name]['socks5_server_password'] | default('')
+      ] }}
+  loop: "{{ socks5_tunnel_vps_list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  tags: socks5-mihomo
+
+- name: Fail if SOCKS5 passwords are missing or differ between VPS hosts
+  ansible.builtin.fail:
+    msg: >-
+      Пароль SOCKS5 для mihomo взять неоткуда или он разный на VPS:
+      проверь socks5_server_password (secret_socks5_server_password) в
+      inventory/host_vars/<socks5-N>/vars.yml для всех хостов группы
+      proxy_servers — пароль должен быть один и совпадать с
+      secret_matrix_bridge_socks5_password в matrix-плейбуке.
+  when:
+    - socks5_mihomo_vps_passwords | length == 0
+      or '' in socks5_mihomo_vps_passwords
+      or (socks5_mihomo_vps_passwords | unique | length) > 1
+  tags: socks5-mihomo
+
+- name: Set the mihomo upstream SOCKS5 password from the VPS host_vars
+  ansible.builtin.set_fact:
+    socks5_mihomo_password: "{{ socks5_mihomo_vps_passwords[0] }}"
+  no_log: true
+  tags: socks5-mihomo
+
+# ─── Бинарник mihomo (пиннутая версия) ───────────────────────────────
+- name: Check the installed mihomo version
+  ansible.builtin.command:
+    cmd: "{{ socks5_mihomo_binary_path }} -v"
+  register: socks5_mihomo_installed_version
+  failed_when: false
+  changed_when: false
+  tags: socks5-mihomo
+
+# Если бинарника нет или версия не совпадает с пинованной — качаем
+# релиз с GitHub (.gz), распаковываем во временный .new и атомарно
+# подменяем (mihomo может быть запущен — mv не ломает работающий
+# процесс, а рестарт сделаем ниже). Ошибку скачивания НЕ глотаем:
+# падаем с инструкцией для ручного скачивания.
+- name: Install the pinned mihomo release when missing or outdated
+  when:
+    - not ansible_check_mode
+    - (socks5_mihomo_installed_version.rc | default(1)) != 0
+      or socks5_mihomo_version not in (socks5_mihomo_installed_version.stdout | default(''))
+  tags: socks5-mihomo
+  block:
+    - name: Create a temporary directory for the mihomo download
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: .mihomo
+      register: socks5_mihomo_tmpdir
+      changed_when: false
+
+    - name: Download the pinned mihomo release from GitHub
+      ansible.builtin.get_url:
+        url: "{{ socks5_mihomo_release_base_url }}/{{ socks5_mihomo_version }}/mihomo-linux-amd64-{{ socks5_mihomo_version }}.gz"
+        dest: "{{ socks5_mihomo_tmpdir.path }}/mihomo.gz"
+        mode: "0644"
+
+    - name: Unpack mihomo atomically into the binary path
+      ansible.builtin.shell:
+        cmd: >-
+          gunzip -fc {{ socks5_mihomo_tmpdir.path }}/mihomo.gz > {{ socks5_mihomo_binary_path }}.new
+          && chmod 0755 {{ socks5_mihomo_binary_path }}.new
+          && mv -f {{ socks5_mihomo_binary_path }}.new {{ socks5_mihomo_binary_path }}
+      register: socks5_mihomo_binary_install
+      changed_when: true
+  rescue:
+    - name: Fail with manual download instructions when mihomo could not be installed
+      ansible.builtin.fail:
+        msg: >-
+          Не удалось скачать/распаковать mihomo {{ socks5_mihomo_version }} с
+          {{ socks5_mihomo_release_base_url }}
+          ({{ ansible_failed_result.msg | default('нет деталей') }}).
+          Скачай вручную на NAS:
+          curl -L -o /tmp/mihomo.gz {{ socks5_mihomo_release_base_url }}/{{ socks5_mihomo_version }}/mihomo-linux-amd64-{{ socks5_mihomo_version }}.gz
+          && gunzip -fc /tmp/mihomo.gz > {{ socks5_mihomo_binary_path }}.new
+          && chmod 0755 {{ socks5_mihomo_binary_path }}.new
+          && mv -f {{ socks5_mihomo_binary_path }}.new {{ socks5_mihomo_binary_path }}
+          и запусти плейбук снова.
+  always:
+    - name: Remove the temporary mihomo download directory
+      ansible.builtin.file:
+        path: "{{ socks5_mihomo_tmpdir.path }}"
+        state: absent
+      when: socks5_mihomo_tmpdir.path is defined
+      changed_when: false
+
+# ─── Конфиг mihomo ───────────────────────────────────────────────────
+- name: Ensure the mihomo config directory exists
+  ansible.builtin.file:
+    path: "{{ socks5_mihomo_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  tags: socks5-mihomo
+
+# Пароль внутри конфига — no_log, чтобы не печатать diff в лог.
+- name: Render the mihomo config (listeners, VPS proxies, failover group)
+  ansible.builtin.template:
+    src: mihomo-config.yaml.j2
+    dest: "{{ socks5_mihomo_config_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+  register: socks5_mihomo_config_result
+  no_log: true
+  tags: socks5-mihomo
+
+# ─── systemd-юнит mihomo ─────────────────────────────────────────────
+- name: Ensure the mihomo systemd unit is installed
+  ansible.builtin.template:
+    src: mihomo.service.j2
+    dest: "/etc/systemd/system/{{ socks5_mihomo_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: daemon reload
+  register: socks5_mihomo_unit_result
+  tags: socks5-mihomo
+
+- name: Flush the daemon reload handler before touching the service
+  ansible.builtin.meta: flush_handlers
+  tags: socks5-mihomo
+
+# Проверяем синтаксис/семантику конфига ДО рестарта: mihomo -t парсит
+# конфиг и выходит. Вывод не логируем (в конфиге пароль), при ошибке
+# даём понятное сообщение и не перезапускаем сервис.
+- name: Validate the rendered mihomo config with mihomo -t
+  ansible.builtin.command:
+    cmd: "{{ socks5_mihomo_binary_path }} -t -d {{ socks5_mihomo_config_dir }} -f {{ socks5_mihomo_config_path }}"
+  register: socks5_mihomo_config_test
+  failed_when: false
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-mihomo
+
+- name: Fail if the rendered mihomo config is invalid
+  ansible.builtin.fail:
+    msg: >-
+      mihomo -t отклонил {{ socks5_mihomo_config_path }} (rc={{
+      socks5_mihomo_config_test.rc }}). Вывод не логируем, т.к. в конфиге
+      пароль — проверь вручную на NAS:
+      {{ socks5_mihomo_binary_path }} -t -d {{ socks5_mihomo_config_dir }}
+      -f {{ socks5_mihomo_config_path }}
+  when:
+    - not ansible_check_mode
+    - socks5_mihomo_config_test.rc != 0
+  tags: socks5-mihomo
+
+- name: Ensure mihomo is enabled and (re)started
+  ansible.builtin.systemd:
+    name: "{{ socks5_mihomo_unit_name }}"
+    state: >-
+      {{ 'restarted' if ((socks5_mihomo_binary_install.changed | default(false))
+         or socks5_mihomo_config_result.changed
+         or socks5_mihomo_unit_result.changed) else 'started' }}
+    enabled: true
+  tags: socks5-mihomo
+
+# Compat-алиас туннеля (matrix-socks5-tunnel.service) имеет
+# Requires=mihomo.service — стартуем его именно здесь, когда mihomo уже
+# установлен и активен (tunnel.yml делал только enable).
+- name: Ensure the compatibility tunnel alias is enabled and started
+  ansible.builtin.systemd:
+    name: "{{ socks5_tunnel_unit_name }}"
+    state: started
+    enabled: true
+  when: socks5_tunnel_manage
+  tags: socks5-mihomo
+
+# ─── HTTP-прокси для dockerd/containerd ──────────────────────────────
+# Docker и containerd ходят в интернет (образы) через 127.0.0.1:7890.
+# В drop-in'ах НЕТ After/Wants=mihomo.service: иначе цикл с
+# mihomo.service (у него After=docker.service). Порядок на загрузке:
+# docker → mihomo (After=docker) → юниты, Require'ящие compat-алиас →
+# mihomo. Пока mihomo не встал, docker просто не может тянуть образы —
+# но загрузка не мертва.
+- name: Ensure the docker/containerd systemd drop-in directories exist
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - docker.service
+    - containerd.service
+  tags: socks5-mihomo
+
+- name: Ensure docker/containerd HTTP proxy drop-ins are installed
+  ansible.builtin.template:
+    src: docker-http-proxy.conf.j2
+    dest: "/etc/systemd/system/{{ item }}.d/http-proxy.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - docker.service
+    - containerd.service
+  notify:
+    - daemon reload
+    - Restart containerd (before docker)
+    - Restart docker (after containerd)
+  tags: socks5-mihomo
+
+# Рестарт docker/containerd нужен только при изменении drop-in'ов
+# (первая миграция с ручных файлов). Флашим сразу, чтобы рестарт
+# прошёл здесь, а не в конце плея.
+- name: Flush the docker restart handlers
+  ansible.builtin.meta: flush_handlers
+  tags: socks5-mihomo
+
+# ─── Приёмочные проверки (в check mode пропускаем) ───────────────────
+- name: Check that mihomo is active
+  ansible.builtin.command: # noqa command-instead-of-module - needs retries/until for the startup race
+    cmd: "systemctl is-active {{ socks5_mihomo_unit_name }}"
+  register: socks5_mihomo_service_active
+  until: socks5_mihomo_service_active.stdout == 'active'
+  retries: 5
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-mihomo
+
+- name: Check that mihomo listens on the loopback docker HTTP port
+  ansible.builtin.command:
+    cmd: "ss -tlnp sport = :{{ socks5_mihomo_docker_port }}"
+  register: socks5_mihomo_docker_listener
+  until: "('127.0.0.1:' ~ (socks5_mihomo_docker_port | string)) in socks5_mihomo_docker_listener.stdout"
+  retries: 5
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-mihomo
+
+- name: Check that mihomo listens on the bridge SOCKS5 port
+  ansible.builtin.command:
+    cmd: "ss -tlnp sport = :{{ socks5_mihomo_bridge_port }}"
+  register: socks5_mihomo_bridge_listener
+  until: "(':' ~ (socks5_mihomo_bridge_port | string)) in socks5_mihomo_bridge_listener.stdout"
+  retries: 5
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-mihomo

@@ -1,7 +1,23 @@
 ---
-# systemd daemon-reload — tunnel.yml ставит/удаляет юнит туннеля.
-# Тот же handler остаётся и в nas-host (nut.yml тоже им пользуется).
+# Handler'ы роли socks5.
+#
+# Порядок в этом файле = порядок выполнения: daemon reload → containerd →
+# docker. ВНИМАНИЕ: на хосте systemd 257; `systemctl restart containerd docker`
+# ОДНОЙ командой вешает multi-queue рестарт в дедлок (parallel job queue).
+# Поэтому рестарты — строго раздельными вызовами systemctl: сначала
+# containerd, дождались, потом docker (два handler'а подряд делают именно
+# это: Ansible выполняет их последовательно).
 
 - name: daemon reload
   ansible.builtin.systemd:
     daemon_reload: true
+
+- name: Restart containerd (before docker)
+  ansible.builtin.systemd:
+    name: containerd
+    state: restarted
+
+- name: Restart docker (after containerd)
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted

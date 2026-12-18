@@ -1,0 +1,11 @@
+# Managed by socks5 ansible role. Правки руками будут перезаписаны.
+#
+# HTTP/HTTPS-прокси для dockerd/containerd: выход в интернет (docker pull)
+# через mihomo 127.0.0.1:{{ socks5_mihomo_docker_port }} (loopback, без пароля —
+# skip-auth-prefixes 127.0.0.1/8). Умышленно НЕТ After/Wants=mihomo.service:
+# у mihomo After=docker.service, и такая пара дала бы цикл. Порядок
+# загрузки: docker → mihomo → мосты/туннельные юниты.
+[Service]
+Environment="HTTP_PROXY=http://127.0.0.1:{{ socks5_mihomo_docker_port }}"
+Environment="HTTPS_PROXY=http://127.0.0.1:{{ socks5_mihomo_docker_port }}"
+Environment="NO_PROXY={{ socks5_mihomo_docker_no_proxy }}"

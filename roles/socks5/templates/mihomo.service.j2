@@ -1,0 +1,21 @@
+#jinja2: lstrip_blocks: True
+# Managed by socks5 ansible role. Правки руками будут перезаписаны.
+#
+# mihomo: failover-прокси на NAS для dockerd (127.0.0.1:7890) и мостов
+# Matrix (0.0.0.0:44135). After=docker.service — docker стартует первым;
+# в drop-in'ах docker/containerd НЕТ After/Wants=mihomo.service (иначе
+# цикл зависимости). Boot-порядок: docker → mihomo (After=docker) →
+# юниты, Require'ящие matrix-socks5-tunnel.service → mihomo.
+[Unit]
+Description=mihomo SOCKS5 failover proxy (dockerd + Matrix bridges)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart={{ socks5_mihomo_binary_path }} -d {{ socks5_mihomo_config_dir }}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

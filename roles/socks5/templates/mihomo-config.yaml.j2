@@ -1,0 +1,64 @@
+#jinja2: lstrip_blocks: True
+# Managed by socks5 ansible role. Правки руками будут перезаписаны.
+#
+# mihomo: единая точка входа для dockerd (127.0.0.1:7890, без пароля) и
+# мостов Matrix (0.0.0.0:44135, SOCKS5 с паролем). Трафик уходит в
+# fallback-группу [туннели ко всем VPS по порядку, DIRECT]: первый живой
+# VPS по порядку списка; все мертвы → DIRECT.
+#
+# Схема проверена по докам и исходникам mihomo {{ socks5_mihomo_version }}:
+#   - глобальный `authentication` + `skip-auth-prefixes` действуют на
+#     http/socks-инбаунды; `listeners[].users` не задан → наследуется
+#     глобальный authentication;
+#   - skip-auth-prefixes 127.0.0.1/8 и ::1/128 — dockerd с loopback без
+#     кредов; мосты приходят с 172.21.0.x и обязаны авторизоваться;
+#   - docker-порт отдаёт `mixed-port` (HTTP+SOCKS на 127.0.0.1, т.к.
+#     allow-lan: false), отдельный listener на 7890 был бы конфликтом
+#     bind'а того же порта;
+#   - у socks-listener'а матрицы `listen: 0.0.0.0` работает независимо
+#     от allow-lan (allow-lan управляет только port/socks-port/mixed-port).
+mixed-port: {{ socks5_mihomo_docker_port }}
+bind-address: 127.0.0.1
+allow-lan: false
+ipv6: false
+mode: rule
+log-level: warning
+
+authentication:
+  - "{{ socks5_server_user }}:{{ socks5_mihomo_password }}"
+skip-auth-prefixes:
+  - 127.0.0.1/8
+  - ::1/128
+
+listeners:
+  - name: matrix-bridges
+    type: socks
+    port: {{ socks5_mihomo_bridge_port }}
+    listen: 0.0.0.0
+
+# Верхние SOCKS5-прокси = ssh-туннели на 127.0.0.1:<45101 + индекс> к
+# 3proxy на каждом VPS из [proxy_servers]. Имя = inventory hostname
+# (socks5-1, socks5-2…), креды те же, что у 3proxy на VPS.
+proxies:
+{% for vps in socks5_tunnel_vps_list %}
+  - name: {{ vps.name }}
+    type: socks5
+    server: 127.0.0.1
+    port: {{ vps.local_port }}
+    username: {{ socks5_server_user }}
+    password: "{{ socks5_mihomo_password }}"
+{% endfor %}
+
+proxy-groups:
+  - name: {{ socks5_mihomo_group_name }}
+    type: fallback
+    proxies:
+{% for vps in socks5_tunnel_vps_list %}
+      - {{ vps.name }}
+{% endfor %}
+      - DIRECT
+    url: {{ socks5_mihomo_healthcheck_url }}
+    interval: {{ socks5_mihomo_healthcheck_interval }}
+
+rules:
+  - MATCH,{{ socks5_mihomo_group_name }}
