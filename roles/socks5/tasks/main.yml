@@ -3,13 +3,15 @@
 # своим флагом в host_vars соответствующего хоста:
 #   - сервер (3proxy в контейнере socks5-proxy) на VPS —
 #     socks5_server_manage (группа proxy_servers);
+#   - guard порта SOCKS5 (iptables DOCKER-USER) на VPS —
+#     socks5_guard_manage (группа proxy_servers);
 #   - SSH-туннели NAS->VPS (по одному на каждый VPS из proxy_servers) —
 #     socks5_tunnel_manage (группа nas_servers);
 #   - mihomo (failover-прокси для dockerd и мостов Matrix на NAS) —
 #     socks5_mihomo_manage (группа nas_servers).
 # Плейбук вешает роль на оба плея, на каждом хосте выполняется только
-# включённая половина. Теги `socks5-server` / `socks5-tunnel` /
-# `socks5-mihomo` — точечный запуск каждой части.
+# включённая половина. Теги `socks5-server` / `socks5-guard` /
+# `socks5-tunnel` / `socks5-mihomo` — точечный запуск каждой части.
 
 # Общий список VPS-туннелей нужен и tunnel.yml, и mihomo.yml (одни и те
 # же имена инстансов и локальные порты), поэтому строится здесь один раз
@@ -58,6 +60,11 @@
   ansible.builtin.include_tasks: server.yml
   when: socks5_server_manage
   tags: socks5-server
+
+- name: Include the SOCKS5 port guard tasks
+  ansible.builtin.include_tasks: guard.yml
+  when: socks5_guard_manage
+  tags: socks5-guard
 
 - name: Include SOCKS5 tunnel tasks
   ansible.builtin.include_tasks: tunnel.yml

@@ -1,0 +1,66 @@
+#!/bin/bash
+# Managed by socks5 ansible role (tasks/guard.yml). Правки руками будут
+# перезаписаны.
+#
+# socks5-guard: ограничить доступ к SOCKS5 (TCP/{{ socks5_guard_port }})
+# локальными/докер-сетями и разрешёнными источниками
+# (socks5_guard_allow_sources_custom в host_vars хоста).
+# Правила кладутся в DOCKER-USER: Docker пропускает FORWARD через неё
+# первой, поэтому внешний трафик к опубликованному порту отсекается до
+# DOCKER-цепочки.
+#
+# Удаление:
+#   systemctl disable --now {{ socks5_guard_unit_name }}
+#   iptables -F DOCKER-USER && iptables -A DOCKER-USER -j RETURN
+#   ip6tables -F DOCKER-USER && ip6tables -A DOCKER-USER -j RETURN   # если создавались v6-правила
+#   rm -f /etc/systemd/system/{{ socks5_guard_unit_name }} {{ socks5_guard_script_path }}
+#   systemctl daemon-reload
+set -euo pipefail
+
+SOCKS_PORT={{ socks5_guard_port }}
+
+# Идемпотентно ставит правило на позицию pos в DOCKER-USER: есть —
+# пропускаем, нет — вставляем.
+ensure_rule() {
+  local cmd="$1" pos="$2"; shift 2
+  "$cmd" -C DOCKER-USER "$@" 2>/dev/null || "$cmd" -I DOCKER-USER "$pos" "$@"
+}
+
+apply_rules() {
+  local cmd="$1"; shift
+  local pos=1 rule
+  "$cmd" -N DOCKER-USER 2>/dev/null || true
+  # Docker обычно сам добавляет переход в FORWARD; на хосте без
+  # ip6tables-фильтра его нет — создаём идемпотентно для обоих семейств.
+  "$cmd" -C FORWARD -j DOCKER-USER 2>/dev/null || "$cmd" -I FORWARD 1 -j DOCKER-USER
+  # RETURN должен остаться в конце цепочки (Docker создаёт его сам, но проверим).
+  "$cmd" -C DOCKER-USER -j RETURN 2>/dev/null || "$cmd" -A DOCKER-USER -j RETURN
+  for rule in "$@"; do
+    # shellcheck disable=SC2086
+    ensure_rule "$cmd" "$pos" $rule
+    ((pos += 1))
+  done
+}
+
+# Порядок правил IPv4: established первым (иначе рвутся живые соединения),
+# затем разрешённые источники (loopback + docker-подсети + per-host
+# whitelist из socks5_guard_allow_sources_custom), затем DROP порта.
+IPV4_RULES=(
+  "-p tcp -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT"
+  {% for source in socks5_guard_allow_sources %}
+  "-s {{ source }} -p tcp --dport $SOCKS_PORT -j ACCEPT"
+  {% endfor %}
+  "-p tcp --dport $SOCKS_PORT -j DROP"
+)
+
+apply_rules iptables "${IPV4_RULES[@]}"
+
+# IPv6: только если у хоста есть глобальный адрес (сейчас на всех VPS
+# его нет). Отдельного whitelist для v6 нет — только loopback и ULA.
+if [[ -n "$(ip -6 addr show scope global)" ]]; then
+  apply_rules ip6tables \
+    "-p tcp -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT" \
+    "-s ::1/128 -p tcp --dport $SOCKS_PORT -j ACCEPT" \
+    "-s fc00::/7 -p tcp --dport $SOCKS_PORT -j ACCEPT" \
+    "-p tcp --dport $SOCKS_PORT -j DROP"
+fi

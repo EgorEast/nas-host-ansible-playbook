@@ -1,0 +1,18 @@
+# Managed by socks5 ansible role (tasks/guard.yml). Правки руками будут
+# перезаписаны.
+#
+# Oneshot-юнит применяет правила iptables в DOCKER-USER через
+# socks5-guard.sh при загрузке (после docker.service) и при каждом
+# рестарте (Repeatable restart переприменяет правила идемпотентно).
+[Unit]
+Description=socks5-guard: restrict SOCKS5 TCP/{{ socks5_guard_port }} to local/docker networks and allow-listed sources
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ socks5_guard_script_path }}
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

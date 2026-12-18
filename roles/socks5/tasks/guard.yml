@@ -1,0 +1,86 @@
+---
+# Guard порта SOCKS5 на VPS (тег socks5-guard): правила iptables в цепочке
+# DOCKER-USER, отсекающие внешний трафик к опубликованному порту SOCKS5.
+# Раньше ставился руками на все три VPS; теперь им управляет роль, чтобы
+# новый прокси-VPS получал guard автоматически.
+#
+# Правила: ESTABLISHED/RELATED — ACCEPT; каждый источник из
+# socks5_guard_allow_sources (loopback + docker-сети + per-host whitelist
+# из socks5_guard_allow_sources_custom) — ACCEPT на порт;
+# всё остальное на порт — DROP; RETURN в конце цепочки. Для IPv6 (только
+# если у хоста есть глобальный адрес) — те же правила с ::1/128 и fc00::/7.
+# Применяет oneshot-юнит socks5-guard.service при загрузке (After=docker)
+# и при рестарте; скрипт идемпотентен.
+# Включается в host_vars VPS: socks5_guard_manage: true.
+
+- name: Fail if the SOCKS5 guard allow-list is empty
+  ansible.builtin.fail:
+    msg: >-
+      socks5_guard_allow_sources пуст. Список должен содержать хотя бы
+      loopback и docker-подсети (127.0.0.0/8, 172.16.0.0/12) — иначе
+      guard закроет доступ и локальному docker-proxy, и ssh-туннелю с NAS.
+      Добавь нужные сети в socks5_guard_allow_sources_custom или выключи
+      socks5_guard_manage.
+  when: socks5_guard_allow_sources | length == 0
+  tags: socks5-guard
+
+# 0750 root:root — скрипт запускает systemd от root, лишним читать нечего.
+- name: Ensure the SOCKS5 guard script is installed
+  ansible.builtin.template:
+    src: socks5-guard.sh.j2
+    dest: "{{ socks5_guard_script_path }}"
+    owner: root
+    group: root
+    mode: "0750"
+  register: socks5_guard_script_result
+  tags: socks5-guard
+
+- name: Ensure the SOCKS5 guard unit is installed
+  ansible.builtin.template:
+    src: socks5-guard.service.j2
+    dest: "/etc/systemd/system/{{ socks5_guard_unit_name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: socks5_guard_unit_result
+  notify: daemon reload
+  tags: socks5-guard
+
+# Handler сработает в конце плея, но старт/рестарт (ниже) должен идти уже
+# с новой версией юнита — флашим сразу.
+- name: Flush the daemon reload handler before touching the guard service
+  ansible.builtin.meta: flush_handlers
+  tags: socks5-guard
+
+# Restart для oneshot с RemainAfterExit=yes перезапускает ExecStart, то
+# есть переприменяет правила (скрипт идемпотентен) — нужно, когда
+# изменился скрипт или юнит.
+- name: Ensure the SOCKS5 guard unit is enabled and (re)started
+  ansible.builtin.systemd:
+    name: "{{ socks5_guard_unit_name }}"
+    state: "{{ 'restarted' if (socks5_guard_script_result.changed or socks5_guard_unit_result.changed) else 'started' }}"
+    enabled: true
+  tags: socks5-guard
+
+# ─── Приёмочные проверки (в check mode пропускаем) ───────────────────
+- name: Check that the SOCKS5 guard DROP rule is present in DOCKER-USER
+  ansible.builtin.command: # noqa command-instead-of-module - iptables has no module
+    cmd: iptables -S DOCKER-USER
+  register: socks5_guard_iptables_rules
+  until: "('--dport ' ~ (socks5_guard_port | string) ~ ' -j DROP') in socks5_guard_iptables_rules.stdout"
+  retries: 3
+  delay: 2
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-guard
+
+- name: Check that the SOCKS5 guard unit is active
+  ansible.builtin.command: # noqa command-instead-of-module - needs until/retries
+    cmd: "systemctl is-active {{ socks5_guard_unit_name }}"
+  register: socks5_guard_unit_active
+  until: socks5_guard_unit_active.stdout == 'active'
+  retries: 3
+  delay: 2
+  changed_when: false
+  when: not ansible_check_mode
+  tags: socks5-guard

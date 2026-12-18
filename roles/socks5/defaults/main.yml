@@ -55,6 +55,41 @@ socks5_server_dns:
 # трогаются — бэкап конфига остаётся как справочник.
 socks5_server_legacy_container_name: "amnezia-socks5proxy"
 
+# ─── SOCKS5 guard (VPS) ──────────────────────────────────────────────
+# Guard порта SOCKS5 на VPS: правила iptables в DOCKER-USER, которые
+# пускают к опубликованному порту только loopback/docker-сети (локальная
+# нога docker-proxy + ssh-туннель с NAS) и разрешённые источники из
+# host_vars (например, статический домашний IP), а всё остальное дропают.
+# Нужен, когда порт SOCKS5 всё же оказывается доступен снаружи (Amnezia
+# публикует 0.0.0.0:44135). Применяет oneshot-юнит socks5-guard.service.
+# По умолчанию выключено — включай в host_vars VPS
+# (`socks5_guard_manage: true`).
+socks5_guard_manage: false
+
+# Порт SOCKS5, который защищает guard (TCP).
+socks5_guard_port: 44135
+
+# Путь к идемпотентному скрипту с правилами iptables.
+socks5_guard_script_path: "/usr/local/sbin/socks5-guard.sh"
+
+# Имя systemd-юнита guard'а.
+socks5_guard_unit_name: "socks5-guard.service"
+
+# Базовый whitelist: loopback (docker-proxy + LOCAL) и docker-подсети
+# (внутренняя нога опубликованного порта). Generic-дефолт, безопасный
+# для публичного репозитория.
+socks5_guard_allow_sources_default:
+  - "127.0.0.0/8"
+  - "172.16.0.0/12"
+
+# Per-host дополнение к whitelist (домашний статический IP и т.п.) —
+# задаётся в inventory/host_vars/<vps>/vars.yml.
+socks5_guard_allow_sources_custom: []
+
+# Итоговый список источников, которым разрешён доступ к
+# socks5_guard_port.
+socks5_guard_allow_sources: "{{ socks5_guard_allow_sources_default + socks5_guard_allow_sources_custom }}"
+
 # ─── SOCKS5 tunnel (NAS) ─────────────────────────────────────────────
 # Самолечащиеся SSH-туннели к SOCKS5-прокси на КАЖДОМ VPS из группы
 # proxy_servers: на каждый инвентарный хост — свой systemd-инстанс
