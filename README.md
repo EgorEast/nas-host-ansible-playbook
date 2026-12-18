@@ -6,10 +6,10 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
 - **`nas-host`** — уровень ОС на NAS: Docker daemon, sysctl,
   `/etc/hosts`, fallback DNS, fail2ban, UPS (NUT).
 - **`socks5`** — SOCKS5 на обеих сторонах: серверная половина (контейнер
-  3proxy на свежем VPS; сейчас на всех трёх VPS выключена — там вручную
-  настроен AmneziaVPN SOCKS5 на `127.0.0.1:44135`), guard порта SOCKS5
-  на VPS (iptables в `DOCKER-USER`: только loopback/docker-сети + whitelist
-  из host_vars), самолечащиеся SSH-туннели с NAS (по одному на VPS) и
+  3proxy на каждом VPS группы `proxy_servers`, роль управляет им сама),
+  guard порта SOCKS5 на VPS (iptables в `DOCKER-USER`: только
+  loopback/docker-сети + whitelist из group_vars), самолечащиеся
+  SSH-туннели с NAS (по одному на VPS) и
   mihomo-failover (`socks5-failover`: туннели → `DIRECT`) как единая
   точка входа для мостов Matrix и dockerd. Плейбук вешает роль на оба
   плея, на каждом хосте выполняется только включённая флагом половина
@@ -27,11 +27,12 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
    (порт публикуется только на loopback), удаление legacy
    amnezia-контейнера, а также guard порта SOCKS5 (iptables
    `DOCKER-USER`, тег `socks5-guard`). Хостов в группе несколько
-   (`socks5-1`, `socks5-2`, `socks5-3`) — пароль общий (берётся из
-   host_vars VPS-хостов). Сейчас на всех трёх VPS серверная половина
-   выключена (`socks5_server_manage: false`, `socks5_guard_manage: true`):
-   SOCKS5 на `127.0.0.1:44135` настроен вручную через AmneziaVPN, роль
-   держит guard и поднимает к ним туннели с NAS.
+   (`socks5-1`, `socks5-2`, `socks5-3`) — общие переменные и пароль
+   лежат в `inventory/group_vars/proxy_servers.yml` (один пароль на все
+   VPS). На всех трёх VPS серверная половина включена
+   (`socks5_server_manage: true`, `socks5_guard_manage: true`): роль
+   держит контейнер `socks5-proxy` (3proxy на `127.0.0.1:44135`), guard
+   и поднимает к ним туннели с NAS.
 2. **NAS (`nas_servers`)** — роль `nas-host` (уровень ОС) + роль
    `socks5`: ssh-туннели `matrix-socks5-tunnel@<vps>.service` на каждый
    хост `proxy_servers`, compat-алиас `matrix-socks5-tunnel.service` (на
@@ -40,8 +41,9 @@ MASH/MDAD ставят Docker-контейнеры, но не трогают у�
 
 Обе половины роли `socks5` по умолчанию выключены (`socks5_server_manage`
 / `socks5_guard_manage` / `socks5_tunnel_manage` /
-`socks5_mihomo_manage: false`) и включаются в host_vars соответствующего
-хоста — на каждом хосте выполняется только включённая.
+`socks5_mihomo_manage: false`) и включаются в переменных хоста
+(`group_vars/proxy_servers.yml` для VPS, `host_vars/nas/vars.yml` для
+NAS) — на каждом хосте выполняется только включённая.
 
 ## Что делает роль nas-host
 
@@ -121,13 +123,14 @@ ansible-playbook -i inventory/hosts playbook.yml --ask-vault-pass
 Пустой пароль — тег `nut` упадёт с понятной ошибкой, ничего не применит.
 
 Пароль SOCKS5-прокси хранится так же: `secret_socks5_server_password`
-за vault, `socks5_server_password: "{{ secret_socks5_server_password }}"`
-в host_vars **каждого VPS-хоста** (`inventory/host_vars/socks5-N/vars.yml`
-— у `socks5-1`, `socks5-2`, `socks5-3` и любого нового свой). Он ДОЛЖЕН совпадать с
-паролем мостов в matrix-плейбуке (`secret_matrix_bridge_socks5_password`)
-— иначе мосты через mihomo не авторизуются. На NAS mihomo берёт пароль
-из hostvars хостов `proxy_servers` (все VPS должны иметь одинаковый
-пароль — роль упадёт с понятной ошибкой, если они разойдутся).
+за vault и `socks5_server_password: "{{ secret_socks5_server_password }}"`
+в `inventory/group_vars/proxy_servers.yml` — один общий на все VPS
+группы `[proxy_servers]`. Он ДОЛЖЕН совпадать с паролем мостов в
+matrix-плейбуке (`secret_matrix_bridge_socks5_password`) — иначе мосты
+через mihomo не авторизуются. На NAS mihomo берёт пароль из hostvars
+хостов `proxy_servers` (групповые переменные подставляются в hostvars
+каждого хоста; все VPS должны иметь одинаковый пароль — роль упадёт с
+понятной ошибкой, если они разойдутся).
 
 ## Бэкапы (postgres_backup, mash + mdad)
 
@@ -156,9 +159,11 @@ git clone <URL твоего приватного inventory-репозитори�
 
 Если разворачиваешь плейбук с нуля (без готового inventory-репозитория) —
 создай `inventory/hosts` (INI, группы `[nas_servers]` и, если нужен
-SOCKS5-сервер на VPS, `[proxy_servers]`) и
-`inventory/host_vars/<host>/vars.yml` по переменным ниже — так же, как
-устроены inventory в mash-playbook и matrix-docker-ansible-deploy.
+SOCKS5-сервер на VPS, `[proxy_servers]` с голыми IP),
+`inventory/host_vars/nas/vars.yml` (данные NAS) и
+`inventory/group_vars/proxy_servers.yml` (общие данные всех VPS) по
+переменным ниже — так же, как устроены inventory в mash-playbook и
+matrix-docker-ansible-deploy.
 
 ```bash
 # Dry-run — покажет что изменится, ничего не применит:
@@ -233,15 +238,15 @@ dockerd/containerd (127.0.0.1:7890, HTTP, без кредов) ─┤
         matrix-socks5-tunnel@socks5-1    matrix-socks5-tunnel@socks5-2          DIRECT
                          ▼                            ▼
         VPS socks5-1 127.0.0.1:44135      VPS socks5-2 127.0.0.1:44135
-        (AmneziaVPN SOCKS5)               (AmneziaVPN SOCKS5)
+        (socks5-proxy / 3proxy)           (socks5-proxy / 3proxy)
 ```
 
-- **сервер** — на VPS из группы `proxy_servers`: сейчас на всех трёх
-  (`socks5-1`, `socks5-2`, `socks5-3`) SOCKS5 настроен вручную через
-  AmneziaVPN и слушает `127.0.0.1:44135`, серверная половина роли
-  выключена (`socks5_server_manage: false`). Для свежего VPS она умеет
-  ставить свой контейнер `socks5-proxy` (3proxy), тег `socks5-server`,
-  `socks5_server_manage: true` — см. «Сервер на VPS»;
+- **сервер** — на VPS из группы `proxy_servers`: на всех трёх
+  (`socks5-1`, `socks5-2`, `socks5-3`) работает роль-управляемый
+  контейнер `socks5-proxy` (3proxy) на `127.0.0.1:44135`, серверная
+  половина роли включена (`socks5_server_manage: true` в
+  `group_vars/proxy_servers.yml`), тег `socks5-server` — см. «Сервер на
+  VPS»;
 - **туннели** — на NAS: по одному systemd-инстансу
   `matrix-socks5-tunnel@<inventory_hostname>.service` на каждый хост
   группы `proxy_servers`, тег `socks5-tunnel`, включается
@@ -249,14 +254,15 @@ dockerd/containerd (127.0.0.1:7890, HTTP, без кредов) ─┤
 - **mihomo** — на NAS: единая точка входа с fallback-группой, тег
   `socks5-mihomo`, включается `socks5_mihomo_manage` — там же;
 - **guard порта** — на VPS: iptables в `DOCKER-USER`, пускает к
-  TCP/44135 только loopback/docker-сети + whitelist из host_vars, тег
+  TCP/44135 только loopback/docker-сети + whitelist из group_vars, тег
   `socks5-guard`, включается `socks5_guard_manage` — см. «Guard порта
   SOCKS5 на VPS».
 
 Имена VPS нейтральные: `socks5-1`, `socks5-2`, … (`ansible_host` —
-`socks5-N.lightnode.ru` из split-DNS роутера). `proxy.lightnode.ru`
-больше не используется: у каждого сервера своё имя, а переключение между
-ними делает mihomo, а не смена DNS-записи.
+реальный IP VPS: роли ходят на IP напрямую, DNS-записи для
+прокси-серверов не нужны; запись в OpenWrt Hosts — опционально).
+`proxy.lightnode.ru` больше не используется: у каждого сервера своё имя,
+а переключение между ними делает mihomo, а не смена DNS-записи.
 
 Мосты в matrix-docker-ansible-deploy ходят в
 `socks5h://proxy_user:<пароль>@172.21.0.1:44135` и привязаны к юниту
@@ -290,8 +296,8 @@ socks5_mihomo_manage: true
 - читает публичную часть ключа и добавляет её на КАЖДЫЙ VPS группы в
   `~/.ssh/authorized_keys` с опциями `restrict,port-forwarding` (ключ
   годится только на форвардинг портов, команды по нему выполнить нельзя).
-  Шаг идёт РАНЬШЕ любых изменений на NAS: битый DNS/SSH любого VPS валит
-  прогон до того, как будет тронут текущий туннель;
+  Шаг идёт РАНЬШЕ любых изменений на NAS: недоступный SSH любого VPS
+  валит прогон до того, как будет тронут текущий туннель;
 - добавляет/проверяет правило `ufw allow from 172.21.0.0/16 to any port
   44135 proto tcp comment 'matrix-socks5-tunnel'` (теперь это слушатель
   mihomo, через который ходят мосты; если ufw не установлен — пропуск);
@@ -448,10 +454,10 @@ mdad — `traefik_configuration_extension_yaml` (включить file-provider 
 каталог `/config/` с `watch: true`) и `aux_file_definitions` (положить
 динамический конфиг в `{{ traefik_config_dir_path }}/mihomo.yml`, т.е.
 `/matrix/traefik/config/mihomo.yml`; `matrix-traefik` монтирует
-`/matrix/traefik/config` → `/config` read-only). В `inventory/` mdad эти
-переменные не вносились (только чтение); живой NAS настроен под этот
-сценарий, а для декларативного сохранения добавь в
-`inventory/host_vars/matrix.lightnode.ru/vars.yml` mdad:
+`/matrix/traefik/config` → `/config` read-only). Переменные объявлены в
+`inventory/host_vars/matrix.lightnode.ru/vars.yml` mdad (живой NAS
+настроен под этот же конфиг; file-provider подхватывает изменения сам,
+без рестарта). Сниппет для справки:
 
 ```yaml
 traefik_configuration_extension_yaml: |
@@ -588,54 +594,43 @@ curl -ksS -o /dev/null -w '%{http_code}\n' \
   приоритетный — возвращается на него. Отдельной «ротации» нет:
   добавление/удаление сервера — это просто правка списка.
 - **Добавить сервер `socks5-N`:**
-  1. строка в `inventory/hosts`: `socks5-N ansible_host=socks5-N.lightnode.ru ansible_user=root ansible_port=22`
+  1. одна строка в `inventory/hosts`:
+     `socks5-N ansible_host=<IP> ansible_user=root ansible_port=22`
      (порядок строк в `[proxy_servers]` = приоритет failover: первый живой
-     сверху; имя хоста должно совпадать с записью в OpenWrt Hosts);
-  2. `inventory/host_vars/socks5-N/vars.yml` с
-     `socks5_server_password: "{{ secret_socks5_server_password }}"`
-     (тот же пароль, что у мостов, плюс `secret_socks5_server_password`
-     за vault — обязателен на каждом VPS, иначе mihomo не соберёт конфиг);
-  3. запись `socks5-N.lightnode.ru` в OpenWrt Hosts (dnsmasq);
-  4. серверная половина выбирается по состоянию VPS. Сейчас все три
-     существующих VPS (`socks5-1`, `socks5-2`, `socks5-3`) идут по второму
-     варианту — AmneziaVPN:
-     - **свежий сервер** — `socks5_server_manage: true`: роль сама поставит
-       Docker (если нет), конфиг 3proxy и контейнер `socks5-proxy` на
-       `127.0.0.1:44135` (при необходимости удалит контейнер Amnezia
-       `amnezia-socks5proxy`);
-     - **уже работающий SOCKS5 (AmneziaVPN)** — `socks5_server_manage: false`:
-       роль серверную половину не трогает, только туннель и mihomo.
-       SOCKS5 должен слушать `127.0.0.1:44135` с общими кредами
-       `proxy_user`/пароль; включать `true` на таком хосте нельзя —
-       роль снесёт контейнер Amnezia и поставит свой 3proxy (только
-       после осознанного перепровижининга сервера с нуля);
-  5. `just socks5 --ask-vault-pass` — серверная половина (где включена)
-     поднимет 3proxy, туннельная авторизует ключ и добавит инстанс
+     сверху). Отдельного `host_vars/socks5-N/vars.yml` больше нет — все
+     VPS используют общие `inventory/group_vars/proxy_servers.yml`
+     (`socks5_server_manage`, `socks5_server_password` +
+     `secret_socks5_server_password`, `socks5_guard_manage`). DNS-запись
+     в OpenWrt Hosts не обязательна (роли ходят на IP напрямую);
+  2. на VPS должны быть загружены SSH-ключи управляющей машины (ключи
+     заливаются при провижининге у провайдера). Туннельный ключ с NAS
+     (`/root/.ssh/id_ed25519_socks5_tunnel.pub`) роль авторизует сама
+     (`socks5-tunnel`); серверная половина (`socks5_server_manage: true`)
+     поставит Docker (если нет), конфиг 3proxy и контейнер
+     `socks5-proxy` на `127.0.0.1:44135` (legacy-контейнер Amnezia
+     `amnezia-socks5proxy` удалит сама);
+  3. `just socks5 --ask-vault-pass` — серверная половина поднимет 3proxy,
+     туннельная авторизует ключ и добавит инстанс
      `matrix-socks5-tunnel@socks5-N`, mihomo перегенерирует конфиг с новым
      прокси в fallback-группе (порядок прокси = порядок в `[proxy_servers]`).
+  Скоро список хостов переедет в DB-инвентарь Semaphore: добавление
+  сервера будет строкой в Semaphore UI, а групповые переменные останутся
+  общими для всей группы.
 - **Удалить сервер:** убрать строку из `[proxy_servers]` и запустить
   плейбук — роль остановит/выключит инстанс и удалит его env-файл.
 
 ### Настройка управляющей машины (один раз)
 
-Управляющая машина резолвит зону `lightnode.ru` через роутер, не делая
-его глобальным резолвером — `/etc/systemd/resolved.conf.d/router-dns.conf`:
-
-```ini
-[Resolve]
-DNS=192.168.8.1
-Domains=~lightnode.ru
-```
-
-`systemctl restart systemd-resolved` и проверка: `resolvectl query
-socks5-1.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` продолжает
-резолвиться через публичные резолверы.
+DNS для VPS не требуется: в `inventory/hosts` у прокси-серверов голые IP
+(`ansible_host`), роль и mihomo ходят по ним напрямую. Записи
+`socks5-N.lightnode.ru` в OpenWrt Hosts — опционально, только для
+удобства ручного ssh.
 
 **⚠️ Авторизация ключа выполняется на управляющей машине** (машина, с
 которой запускается ansible), а не на NAS: ключ туннеля ограничен
 `restrict,port-forwarding` и выполнить команду не может, а root на NAS
 рабочего ключа к VPS не имеет. Нужен обычный SSH-доступ с управляющей
-машины на каждый VPS под своим админским ключом (`ssh root@socks5-N.lightnode.ru`
+машины на каждый VPS под своим админским ключом (`ssh root@<IP>`
 работает без пароля) — иначе шаг упадёт с `Permission denied`.
 
 ### Сервер на VPS (3proxy, тег socks5-server)
@@ -662,12 +657,12 @@ socks5-1.lightnode.ru` отдаёт адрес, `resolvectl query ya.ru` про�
   (`ss -tlnp sport = :44135`) и функциональный curl через
   `127.0.0.1:44135` с кредами из vault (ожидался HTTP 3xx).
 
-Включение — в `inventory/host_vars/socks5-N/vars.yml` каждого VPS. Сейчас
-на всех трёх (`socks5-1`, `socks5-2`, `socks5-3`) стоит AmneziaVPN и
-серверная половина роли выключена:
+Включение — в `inventory/group_vars/proxy_servers.yml` (общий файл для
+всех VPS группы). Сейчас на всех трёх (`socks5-1`, `socks5-2`,
+`socks5-3`) серверная половина роли включена:
 
 ```yaml
-socks5_server_manage: false  # true — только для свежего VPS без Amnezia
+socks5_server_manage: true
 socks5_server_password: "{{ secret_socks5_server_password }}"
 ```
 
@@ -682,9 +677,9 @@ mihomo берёт его из hostvars хостов группы.
 контейнер `amnezia-socks5proxy` с публикацией `0.0.0.0:44135` — порт уже
 занят `socks5-proxy`, контейнер упадёт с ошибкой bind. Восстановление —
 запустить плейбук снова: он удалит чужой контейнер и вернёт свой
-(`socks5-proxy`). На существующих VPS (`socks5-1`, `socks5-2`,
-`socks5-3`) наоборот: серверная половина выключена, а Amnezia-контейнер
-`amnezia-socks5proxy` занимает `127.0.0.1:44135` — роль его не трогает.
+(`socks5-proxy`). На всех существующих VPS (`socks5-1`, `socks5-2`,
+`socks5-3`) серверная половина включена, legacy-контейнер Amnezia
+`amnezia-socks5proxy` уже удалён.
 
 **⚠️ Порт публикуется только на `127.0.0.1`**: снаружи VPS (интернет,
 сканеры) прокси недоступен в принципе — connection refused. Вход
@@ -693,8 +688,9 @@ mihomo берёт его из hostvars хостов группы.
 
 ### Guard порта SOCKS5 на VPS (тег socks5-guard)
 
-Amnezia-контейнер публикует SOCKS5 на `0.0.0.0:44135`, поэтому порт
-виден снаружи. Guard ставит правила iptables в цепочку `DOCKER-USER`
+Если SOCKS5-порт всё же оказался опубликован на `0.0.0.0` (например,
+legacy-контейнер Amnezia), он виден снаружи. Guard ставит правила
+iptables в цепочку `DOCKER-USER`
 (Docker пропускает `FORWARD` через неё первой — внешний трафик к
 опубликованному порту отсекается до `DOCKER`-цепочки) и применяет их
 oneshot-юнитом `socks5-guard.service` (`After=docker.service
@@ -705,11 +701,12 @@ network-online.target`, `RemainAfterExit=yes`) через идемпотентн
 - `ACCEPT` на TCP/44135 из каждого источника
   `socks5_guard_allow_sources_default` (`127.0.0.0/8` — локальная нога
   `docker-proxy`/туннель, `172.16.0.0/12` — docker-сети) и
-  `socks5_guard_allow_sources_custom` (per-host whitelist из host_vars);
+  `socks5_guard_allow_sources_custom` (whitelist из group_vars);
 - `DROP` всего остального на TCP/44135;
 - `RETURN` в конце цепочки.
 
-Включение — в `inventory/host_vars/socks5-N/vars.yml` каждого VPS:
+Включение — в `inventory/group_vars/proxy_servers.yml` (общий для всех
+VPS):
 
 ```yaml
 socks5_guard_manage: true
@@ -861,18 +858,20 @@ ss -tlnp sport = :44135
   контейнеров). Не содержат ничьих реальных доменов/IP/портов —
   коммитятся как есть в публичный nas-host репозиторий.
 - **`inventory/hosts`** — адреса и порты SSH хостов `nas` и
-  `socks5-1`, `socks5-2`, … (группа `[proxy_servers]`, формат INI, как в
-  mash-playbook/mdad).
+  `socks5-1`, `socks5-2`, … (группа `[proxy_servers]` с голыми IP, формат
+  INI, как в mash-playbook/mdad).
+- **`inventory/group_vars/proxy_servers.yml`** — общие данные всех VPS с
+  SOCKS5 (пароль прокси за ansible-vault, один на всех; флаги
+  `socks5_server_manage`, `socks5_guard_manage`).
 - **`inventory/host_vars/nas/vars.yml`** — остальные реальные данные
-  NAS (DNS, домены, fail2ban whitelist).
-- **`inventory/host_vars/socks5-N/vars.yml`** — данные каждого VPS с
-  SOCKS5 (пароль прокси за ansible-vault, один и тот же на всех).
+  NAS (DNS, домены, fail2ban whitelist, секреты).
 
-Оба живут в отдельном приватном git-репозитории `inventory/` (см.
-«Использование» выше), в публичный nas-host не попадают.
+Всё живёт в отдельном приватном git-репозитории `inventory/` (см.
+«Использование» выше), в публичный nas-host не попадает.
 
-Переменные (переопределяй в `inventory/host_vars/<host>/vars.yml` или
-через `-e "имя=значение"`).
+Переменные (переопределяй в `inventory/host_vars/nas/vars.yml`,
+`inventory/group_vars/proxy_servers.yml` или через
+`-e "имя=значение"`).
 
 Роль `nas-host` (`roles/nas-host/defaults/main.yml`):
 
@@ -886,7 +885,7 @@ ss -tlnp sport = :44135
 - `nas_fail2ban_maxretry` — порог по умолчанию
 - `nas_fail2ban_sshd_port` — порт системного SSH (в дефолтах `22`)
 - `nas_fail2ban_nextcloud_log` — путь к `nextcloud.log` на хосте
-- `nas_fail2ban_manage` — включать fail2ban (по умолчанию `true`; выключай в host_vars хостов, где fail2ban с NAS-специфичными jail'ами не нужен)
+- `nas_fail2ban_manage` — включать fail2ban (по умолчанию `true`; выключай в vars хостов, где fail2ban с NAS-специфичными jail'ами не нужен — например, `false` в `group_vars/proxy_servers.yml` для VPS)
 - `nas_nut_manage` — включить мониторинг UPS через NUT (по умолчанию `false`)
 - `nas_nut_ups_name` — имя UPS в `/etc/nut/ups.conf` (`cyberpower`; обращение `upsc <имя>@localhost`)
 - `nas_nut_vendorid` / `nas_nut_productid` — USB VID:PID UPS (`0764`/`0501`)
@@ -902,11 +901,12 @@ ss -tlnp sport = :44135
 - `nas_nut_ntfy_machine` / `nas_nut_ntfy_login` / `nas_nut_ntfy_password` — учётка ntfy для netrc (пароль в host_vars ссылается на `secret_nas_nut_ntfy_password` из ansible-vault, см. «Секреты» выше)
 
 Роль `socks5` (`roles/socks5/defaults/main.yml`; каждая половина
-включается своим флагом в host_vars соответствующего хоста):
+включается своим флагом в vars соответствующего хоста — `group_vars`
+для VPS, `host_vars` для NAS):
 
 - `socks5_server_manage` — включить самостоятельную развёртку SOCKS5 на VPS (по умолчанию `false`; играется на hosts: `proxy_servers`)
 - `socks5_server_user` — учётка SOCKS5 (`proxy_user`; та же, на которую ссылаются мосты в matrix-плейбуке)
-- `socks5_server_password` — пароль SOCKS5 (в host_vars ссылается на `secret_socks5_server_password` из ansible-vault; ДОЛЖЕН совпадать с `secret_matrix_bridge_socks5_password` в matrix-плейбуке, см. «Секреты» выше)
+- `socks5_server_password` — пароль SOCKS5 (в `group_vars/proxy_servers.yml` ссылается на `secret_socks5_server_password` из ansible-vault; ДОЛЖЕН совпадать с `secret_matrix_bridge_socks5_password` в matrix-плейбуке, см. «Секреты» выше)
 - `socks5_server_port` — порт SOCKS5 (`44135`; совпадает с портом туннеля на NAS)
 - `socks5_server_bind_ip` — адрес публикации порта (`127.0.0.1` — ТОЛЬКО loopback, наружу прокси не торчит)
 - `socks5_server_config_path` — путь к внутреннему конфигу 3proxy на хосте (`/opt/socks5-proxy/3proxy.cfg`)

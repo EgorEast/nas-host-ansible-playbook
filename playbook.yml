@@ -6,7 +6,7 @@
 #   - nas-host — уровень ОС на NAS: Docker daemon, sysctl, /etc/hosts,
 #     fallback DNS, fail2ban, UPS (NUT).
 #   - socks5 — SOCKS5 на ОБЕИХ сторонах, каждая включается своим
-#     флагом в host_vars: серверная половина (socks5_server_manage)
+#     флагом в vars (group_vars VPS / host_vars NAS): серверная половина (socks5_server_manage)
 #     на VPS, туннели ко ВСЕМ VPS + mihomo-failover на NAS
 #     (socks5_tunnel_manage / socks5_mihomo_manage).
 #

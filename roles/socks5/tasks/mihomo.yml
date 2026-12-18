@@ -21,8 +21,8 @@
 # остаётся без пароля (dockerd), а SOCKS5-слушатель мостов требует
 # proxy_user:пароль всегда (независимо от адреса источника).
 
-# ─── Пароль: из host_vars VPS-хостов (тот же, что у 3proxy) ──────────
-# На NAS-плее host_vars прокси-хостов доступны через hostvars. Пароль
+# ─── Пароль: из group_vars VPS-хостов (тот же, что у 3proxy) ─────────
+# На NAS-плее переменные прокси-хостов доступны через hostvars. Пароль
 # должен быть одинаковым на всех VPS (один и тот же
 # secret_matrix_bridge_socks5_password в matrix-плейбуке) — если вдруг
 # разошёлся, падаем сразу, а не собираем полурабочий конфиг.
@@ -48,7 +48,7 @@
     msg: >-
       Пароль SOCKS5 для mihomo взять неоткуда или он разный на VPS:
       проверь socks5_server_password (secret_socks5_server_password) в
-      inventory/host_vars/<socks5-N>/vars.yml для всех хостов группы
+      inventory/group_vars/proxy_servers.yml для всех хостов группы
       proxy_servers — пароль должен быть один и совпадать с
       secret_matrix_bridge_socks5_password в matrix-плейбуке.
   when:

@@ -3,7 +3,8 @@
 # содержат ничьих реальных доменов/IP/портов.
 #
 # Всё, что описывает ТВОЮ инфраструктуру, переопределяется в
-# inventory/host_vars/<host>.yml — этот файл специально не публикуется.
+# inventory/group_vars/ (VPS) и inventory/host_vars/ (NAS) — этот файл
+# специально не публикуется.
 #
 # Роль обслуживает ОБЕ стороны SOCKS5-прокси; какая половина выполняется
 # на хосте, выбирается флагом: socks5_server_* на VPS (группа
@@ -15,8 +16,8 @@
 # на VPS. Порт публикуется ТОЛЬКО на loopback хоста — наружу ничего не
 # торчит, сканеры интернета получают connection refused; потребитель —
 # SSH-туннель с NAS (см. socks5_tunnel_target ниже). По умолчанию
-# выключено — включай в host_vars SOCKS5-хоста
-# (`socks5_server_manage: true`).
+# выключено — включай в group_vars VPS (`proxy_servers.yml`,
+# `socks5_server_manage: true`).
 socks5_server_manage: false
 
 # Учётка SOCKS5 (users в 3proxy.cfg, формат user:CL:password). Та же,
@@ -59,11 +60,11 @@ socks5_server_legacy_container_name: "amnezia-socks5proxy"
 # Guard порта SOCKS5 на VPS: правила iptables в DOCKER-USER, которые
 # пускают к опубликованному порту только loopback/docker-сети (локальная
 # нога docker-proxy + ssh-туннель с NAS) и разрешённые источники из
-# host_vars (например, статический домашний IP), а всё остальное дропают.
+# group_vars (например, статический домашний IP), а всё остальное дропают.
 # Нужен, когда порт SOCKS5 всё же оказывается доступен снаружи (Amnezia
 # публикует 0.0.0.0:44135). Применяет oneshot-юнит socks5-guard.service.
-# По умолчанию выключено — включай в host_vars VPS
-# (`socks5_guard_manage: true`).
+# По умолчанию выключено — включай в group_vars VPS (proxy_servers.yml,
+# `socks5_guard_manage: true`).
 socks5_guard_manage: false
 
 # Порт SOCKS5, который защищает guard (TCP).
@@ -82,8 +83,8 @@ socks5_guard_allow_sources_default:
   - "127.0.0.0/8"
   - "172.16.0.0/12"
 
-# Per-host дополнение к whitelist (домашний статический IP и т.п.) —
-# задаётся в inventory/host_vars/<vps>/vars.yml.
+# Дополнение к whitelist (домашний статический IP и т.п.) — задаётся в
+# inventory/group_vars/proxy_servers.yml.
 socks5_guard_allow_sources_custom: []
 
 # Итоговый список источников, которым разрешён доступ к

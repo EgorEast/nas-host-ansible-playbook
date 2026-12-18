@@ -4,7 +4,7 @@
 #
 # socks5-guard: ограничить доступ к SOCKS5 (TCP/{{ socks5_guard_port }})
 # локальными/докер-сетями и разрешёнными источниками
-# (socks5_guard_allow_sources_custom в host_vars хоста).
+# (socks5_guard_allow_sources_custom в group_vars/proxy_servers.yml).
 # Правила кладутся в DOCKER-USER: Docker пропускает FORWARD через неё
 # первой, поэтому внешний трафик к опубликованному порту отсекается до
 # DOCKER-цепочки.

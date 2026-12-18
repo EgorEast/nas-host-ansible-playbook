@@ -128,7 +128,8 @@ nas_nut_ntfy_password: ""
 
 # ─── fail2ban включение ──────────────────────────────────────────────
 # На хостах, где fail2ban с NAS-специфичными jail'ами (Nextcloud,
-# Synapse) не нужен, выключай в host_vars (`nas_fail2ban_manage: false`).
+# Synapse) не нужен, выключай в vars (`nas_fail2ban_manage: false`,
+# например в `group_vars/proxy_servers.yml` для VPS).
 nas_fail2ban_manage: true
 
 # ─── zram (сжатый swap в RAM) ────────────────────────────────────────

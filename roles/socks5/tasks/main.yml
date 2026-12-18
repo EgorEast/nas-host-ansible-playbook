@@ -1,6 +1,7 @@
 ---
 # Роль socks5 обслуживает ОБЕ стороны SOCKS5-прокси, каждая включается
-# своим флагом в host_vars соответствующего хоста:
+# своим флагом в vars соответствующего хоста (group_vars/proxy_servers.yml
+# для VPS, host_vars/nas/vars.yml для NAS):
 #   - сервер (3proxy в контейнере socks5-proxy) на VPS —
 #     socks5_server_manage (группа proxy_servers);
 #   - guard порта SOCKS5 (iptables DOCKER-USER) на VPS —
@@ -22,7 +23,7 @@
     msg: >-
       Группа [proxy_servers] в inventory/hosts пуста. Добавь хотя бы один
       VPS с SOCKS5 (например:
-      `socks5-1 ansible_host=socks5-1.lightnode.ru ansible_user=root ansible_port=22`),
+      `socks5-1 ansible_host=203.0.113.10 ansible_user=root ansible_port=22`),
       либо выключи socks5_tunnel_manage / socks5_mihomo_manage на NAS.
   when:
     - socks5_tunnel_manage or socks5_mihomo_manage
@@ -37,7 +38,8 @@
 
 # Дескриптор на каждый VPS: имя = inventory_hostname (оно же имя
 # инстанса matrix-socks5-tunnel@<name>.service и имя proxy в конфиге
-# mihomo), адрес/порт/юзер SSH — из host_vars инвентарного хоста,
+# mihomo), адрес/порт/юзер SSH — из переменных инвентарного хоста
+# (ansible_host/ansible_port/ansible_user),
 # локальный порт бэкенда = socks5_tunnel_backend_base_port + индекс.
 - name: Build the per-VPS tunnel descriptors
   ansible.builtin.set_fact:

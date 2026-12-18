@@ -11,7 +11,7 @@
 # если у хоста есть глобальный адрес) — те же правила с ::1/128 и fc00::/7.
 # Применяет oneshot-юнит socks5-guard.service при загрузке (After=docker)
 # и при рестарте; скрипт идемпотентен.
-# Включается в host_vars VPS: socks5_guard_manage: true.
+# Включается в group_vars/proxy_servers.yml: socks5_guard_manage: true.
 
 - name: Fail if the SOCKS5 guard allow-list is empty
   ansible.builtin.fail:

@@ -1,8 +1,8 @@
 ---
 # SOCKS5-сервер на VPS (серверная половина роли socks5; туннельная — в
 # tasks/tunnel.yml): плейбук сам разворачивает прокси, чтобы смена
-# сервера (rotation) сводилась к правке DNS + запуску плейбука, без
-# ручных команд. Контейнер 3proxy из stock-образа Docker Hub (внешний
+# сервера (rotation) сводилась к правке строки inventory/hosts + запуску
+# плейбука, без ручных команд. Контейнер 3proxy из stock-образа Docker Hub (внешний
 # конфиг образа делает `chroot /usr/local/3proxy 65535 65535` и
 # инклюдит наш файл как /conf/3proxy.cfg), порт публикуется ТОЛЬКО на
 # 127.0.0.1 — наружу ничего не торчит, сканеры интернета получают
@@ -10,7 +10,7 @@
 # который форвардит 127.0.0.1:4510X -> 127.0.0.1:44135 на VPS; наружу
 # трафик отдаёт mihomo на NAS (172.21.0.1:44135 для мостов).
 #
-# Пароль в host_vars ссылается на secret_socks5_server_password
+# Пароль в group_vars ссылается на secret_socks5_server_password
 # (ansible-vault) и ДОЛЖЕН совпадать с паролем мостов в matrix-плейбуке
 # (secret_matrix_bridge_socks5_password).
 #
@@ -23,7 +23,7 @@
   ansible.builtin.fail:
     msg: >-
       socks5_server_password пуст. Задай пароль в
-      inventory/host_vars/socks5-N/vars.yml (secret_socks5_server_password
+      inventory/group_vars/proxy_servers.yml (secret_socks5_server_password
       из ansible-vault, он же secret_matrix_bridge_socks5_password в
       matrix-плейбуке), либо выключи фичу (socks5_server_manage: false).
   when: socks5_server_password | length == 0
