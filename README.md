@@ -678,7 +678,7 @@ ss -tlnp sport = :44135
 - `socks5_tunnel_env_dir` — каталог EnvironmentFile инстансов (`/etc/matrix-socks5-tunnel/<vps>.env`, mode 0700/0600)
 - `socks5_tunnel_unit_template` — шаблонный юнит инстанса (`matrix-socks5-tunnel@.service`; инстанс = `matrix-socks5-tunnel@<inventory_hostname>.service`)
 - `socks5_tunnel_unit_name` — compat-алиас на прежнем имени (`matrix-socks5-tunnel.service`; на него ссылаются мосты в matrix-плейбуке: `Type=oneshot`, `RemainAfterExit=yes`, `Requires=mihomo.service`, без `ExecStart`)
-- `socks5_tunnel_legacy_unit_path` — ручной юнит для миграции (`/etc/systemd/system/amnezia-socks5-tunnel.service`; останавливается и удаляется при первом запуске)
+- `socks5_tunnel_legacy_unit_paths` — ручные юниты для миграции (`/etc/systemd/system/amnezia-socks5-tunnel.service`, `/etc/systemd/system/socks5-tunnel-socks1.service`; останавливаются, выключаются и удаляются при первом запуске)
 - `socks5_mihomo_manage` — включить mihomo-failover на NAS (по умолчанию `false`; включай в host_vars nas-хоста вместе с `socks5_tunnel_manage`)
 - `socks5_mihomo_version` — пиннутая версия бинарника mihomo (`v1.19.35`; при расхождении роль качает релиз `mihomo-linux-amd64-<версия>.gz` с GitHub)
 - `socks5_mihomo_release_base_url` — базовый URL релизов GitHub (`https://github.com/MetaCubeX/mihomo/releases/download`)

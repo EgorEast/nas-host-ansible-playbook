@@ -101,27 +101,36 @@
   changed_when: true
   tags: socks5-tunnel
 
-# Ручной юнит (настроенный до появления роли) заменяется плейбучным:
-# останавливаем, выключаем, удаляем файл.
-- name: Check for the legacy manual tunnel unit
+# Ручные юниты (настроенные до появления роли) заменяются плейбучным:
+# останавливаем, выключаем, удаляем файлы.
+- name: Check for legacy manual tunnel units
   ansible.builtin.stat:
-    path: "{{ socks5_tunnel_legacy_unit_path }}"
-  register: socks5_tunnel_legacy_unit_stat
+    path: "{{ item }}"
+  register: socks5_tunnel_legacy_unit_stats
+  loop: "{{ socks5_tunnel_legacy_unit_paths }}"
+  loop_control:
+    label: "{{ item | basename }}"
   tags: socks5-tunnel
 
-- name: Ensure the legacy manual tunnel service is stopped and disabled
+- name: Ensure legacy manual tunnel services are stopped and disabled
   ansible.builtin.systemd:
-    name: "{{ socks5_tunnel_legacy_unit_path | basename | splitext | first }}"
+    name: "{{ item.item | basename | splitext | first }}"
     state: stopped
     enabled: false
-  when: socks5_tunnel_legacy_unit_stat.stat.exists
+  loop: "{{ socks5_tunnel_legacy_unit_stats.results }}"
+  loop_control:
+    label: "{{ item.item | basename | splitext | first }}"
+  when: item.stat.exists
   tags: socks5-tunnel
 
-- name: Ensure the legacy manual tunnel unit file is removed
+- name: Ensure legacy manual tunnel unit files are removed
   ansible.builtin.file:
-    path: "{{ socks5_tunnel_legacy_unit_path }}"
+    path: "{{ item.item }}"
     state: absent
-  when: socks5_tunnel_legacy_unit_stat.stat.exists
+  loop: "{{ socks5_tunnel_legacy_unit_stats.results }}"
+  loop_control:
+    label: "{{ item.item | basename }}"
+  when: item.stat.exists
   notify: daemon reload
   tags: socks5-tunnel
 

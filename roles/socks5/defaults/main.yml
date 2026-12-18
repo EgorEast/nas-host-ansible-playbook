@@ -104,9 +104,12 @@ socks5_tunnel_unit_template: "matrix-socks5-tunnel@.service"
 # инстансы туннелей + mihomo.
 socks5_tunnel_unit_name: "matrix-socks5-tunnel.service"
 
-# Ручной юнит туннеля, если был настроен руками, — при первом запуске
-# останавливается, выключается и удаляется (заменяется ролью).
-socks5_tunnel_legacy_unit_path: "/etc/systemd/system/amnezia-socks5-tunnel.service"
+# Ручные юниты туннелей (настроенные до появления роли) заменяются
+# плейбучными инстансами: при первом запуске останавливаются, выключаются
+# и удаляются.
+socks5_tunnel_legacy_unit_paths:
+  - "/etc/systemd/system/amnezia-socks5-tunnel.service"
+  - "/etc/systemd/system/socks5-tunnel-socks1.service"
 
 # ─── mihomo failover proxy (NAS) ─────────────────────────────────────
 # Единая точка входа для Docker-демона (127.0.0.1:7890, без пароля) и
