@@ -3,10 +3,56 @@
 # своим флагом в host_vars соответствующего хоста:
 #   - сервер (3proxy в контейнере socks5-proxy) на VPS —
 #     socks5_server_manage (группа proxy_servers);
-#   - SSH-туннель NAS->VPS — socks5_tunnel_manage (группа nas_servers).
+#   - SSH-туннели NAS->VPS (по одному на каждый VPS из proxy_servers) —
+#     socks5_tunnel_manage (группа nas_servers);
+#   - mihomo (failover-прокси для dockerd и мостов Matrix на NAS) —
+#     socks5_mihomo_manage (группа nas_servers).
 # Плейбук вешает роль на оба плея, на каждом хосте выполняется только
-# включённая половина. Теги `socks5-server` / `socks5-tunnel` — точечный
-# запуск каждой стороны.
+# включённая половина. Теги `socks5-server` / `socks5-tunnel` /
+# `socks5-mihomo` — точечный запуск каждой части.
+
+# Общий список VPS-туннелей нужен и tunnel.yml, и mihomo.yml (одни и те
+# же имена инстансов и локальные порты), поэтому строится здесь один раз
+# для обоих тегов: точечный запуск `--tags socks5-mihomo` без
+# tunnel.yml тоже получает актуальный список.
+- name: Fail if the proxy_servers group is empty
+  ansible.builtin.fail:
+    msg: >-
+      Группа [proxy_servers] в inventory/hosts пуста. Добавь хотя бы один
+      VPS с SOCKS5 (например:
+      `socks5-1 ansible_host=socks5-1.lightnode.ru ansible_user=root ansible_port=22`),
+      либо выключи socks5_tunnel_manage / socks5_mihomo_manage на NAS.
+  when:
+    - socks5_tunnel_manage or socks5_mihomo_manage
+    - groups['proxy_servers'] | default([]) | length == 0
+  tags: [socks5-tunnel, socks5-mihomo]
+
+- name: Reset the per-VPS tunnel descriptors
+  ansible.builtin.set_fact:
+    socks5_tunnel_vps_list: []
+  when: socks5_tunnel_manage or socks5_mihomo_manage
+  tags: [socks5-tunnel, socks5-mihomo]
+
+# Дескриптор на каждый VPS: имя = inventory_hostname (оно же имя
+# инстанса matrix-socks5-tunnel@<name>.service и имя proxy в конфиге
+# mihomo), адрес/порт/юзер SSH — из host_vars инвентарного хоста,
+# локальный порт бэкенда = socks5_tunnel_backend_base_port + индекс.
+- name: Build the per-VPS tunnel descriptors
+  ansible.builtin.set_fact:
+    socks5_tunnel_vps_list: >-
+      {{ socks5_tunnel_vps_list + [ {
+        'name': item,
+        'host': hostvars[item]['ansible_host'] | default(item),
+        'ssh_port': hostvars[item]['ansible_port'] | default(socks5_tunnel_vps_ssh_port) | int,
+        'user': hostvars[item]['ansible_user'] | default(socks5_tunnel_vps_user),
+        'local_port': socks5_tunnel_backend_base_port + socks5_vps_index
+      } ] }}
+  loop: "{{ groups['proxy_servers'] | default([]) }}"
+  loop_control:
+    index_var: socks5_vps_index
+    label: "{{ item }}"
+  when: socks5_tunnel_manage or socks5_mihomo_manage
+  tags: [socks5-tunnel, socks5-mihomo]
 
 - name: Include SOCKS5 server tasks
   ansible.builtin.include_tasks: server.yml
@@ -17,3 +63,4 @@
   ansible.builtin.include_tasks: tunnel.yml
   when: socks5_tunnel_manage
   tags: socks5-tunnel
+

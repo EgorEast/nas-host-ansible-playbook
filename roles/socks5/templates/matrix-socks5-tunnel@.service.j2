@@ -1,0 +1,35 @@
+#jinja2: lstrip_blocks: True
+# Managed by socks5 ansible role. Правки руками будут перезаписаны.
+#
+# Шаблонный юнит SSH-туннеля к одному VPS. Инстанс =
+# matrix-socks5-tunnel@<inventory_hostname>.service (socks5-1, socks5-2…).
+# Адрес/порт/юзер VPS и локальный порт лежат в
+# {{ socks5_tunnel_env_dir }}/%i.env (рендерится ролью по одному на VPS).
+# Слушает только loopback — потребитель mihomo (см. mihomo.yml).
+[Unit]
+Description=SOCKS5 SSH tunnel to %i (loopback backend for mihomo)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile={{ socks5_tunnel_env_dir }}/%i.env
+ExecStart=/usr/bin/ssh -N \
+		-o ExitOnForwardFailure=yes \
+		-o ServerAliveInterval=30 \
+		-o ServerAliveCountMax=3 \
+		-o StrictHostKeyChecking=accept-new \
+		-i {{ socks5_tunnel_key_path }} \
+		-L {{ socks5_tunnel_local_address }}:${TUNNEL_LOCAL_PORT}:${TUNNEL_TARGET} \
+		-p ${TUNNEL_VPS_SSH_PORT} \
+		${TUNNEL_VPS_USER}@${TUNNEL_VPS_HOST}
+
+# Туннель несёт весь проксируемый трафик этого VPS, поэтому рестартуем
+# его агрессивно при любой смерти (упавший форвардинг, разрыв, замеченный
+# keepalive'ами выше).
+Restart=always
+RestartSec=10
+SyslogIdentifier=matrix-socks5-tunnel-%i
+
+[Install]
+WantedBy=multi-user.target

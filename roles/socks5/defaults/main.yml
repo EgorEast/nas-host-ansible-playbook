@@ -7,14 +7,15 @@
 #
 # Роль обслуживает ОБЕ стороны SOCKS5-прокси; какая половина выполняется
 # на хосте, выбирается флагом: socks5_server_* на VPS (группа
-# proxy_servers), socks5_tunnel_* на NAS (группа nas_servers).
+# proxy_servers), socks5_tunnel_* и socks5_mihomo_* на NAS (группа
+# nas_servers).
 
 # ─── SOCKS5 server (VPS) ─────────────────────────────────────────────
 # SOCKS5-прокси в Docker-контейнере (3proxy из stock-образа Docker Hub)
 # на VPS. Порт публикуется ТОЛЬКО на loopback хоста — наружу ничего не
 # торчит, сканеры интернета получают connection refused; потребитель —
 # SSH-туннель с NAS (см. socks5_tunnel_target ниже). По умолчанию
-# выключено — включай в host_vars proxy-хоста
+# выключено — включай в host_vars SOCKS5-хоста
 # (`socks5_server_manage: true`).
 socks5_server_manage: false
 
@@ -55,38 +56,100 @@ socks5_server_dns:
 socks5_server_legacy_container_name: "amnezia-socks5proxy"
 
 # ─── SOCKS5 tunnel (NAS) ─────────────────────────────────────────────
-# Самолечащийся SSH-туннель к SOCKS5-прокси на VPS: ОДНО соединение
-# (keepalive + Restart=always), слушает на Docker-bridge gateway, чтобы
-# контейнеры (мосты Matrix) ходили в прокси напрямую. По умолчанию
-# выключено — включай в host_vars nas-хоста
+# Самолечащиеся SSH-туннели к SOCKS5-прокси на КАЖДОМ VPS из группы
+# proxy_servers: на каждый инвентарный хост — свой systemd-инстанс
+# `matrix-socks5-tunnel@<inventory_hostname>.service` (keepalive +
+# Restart=always). Слушают только на 127.0.0.1:<порт из списка> —
+# единственный потребитель локальный mihomo (см. socks5_mihomo_* ниже).
+# По умолчанию выключено — включай в host_vars nas-хоста
 # (`socks5_tunnel_manage: true`).
 socks5_tunnel_manage: false
 
-# VPS, на котором живёт SOCKS5-прокси и доступен SSH. ОБЯЗАТЕЛЬНО задай
-# в host_vars (адрес пустой — роль упадёт с понятной ошибкой).
-socks5_tunnel_vps_host: ""
+# Базовый локальный порт бэкендов-туннелей. Порт i-го VPS в порядке
+# группы proxy_servers = socks5_tunnel_backend_base_port + i (45101,
+# 45102, ...). На эти же порты смотрит mihomo (proxies в config.yaml).
+socks5_tunnel_backend_base_port: 45101
+
+# Адрес локального слушателя туннелей. Только loopback: туннели не
+# торчат в Docker-бридж, трафик контейнеров принимает mihomo на 44135.
+socks5_tunnel_local_address: "127.0.0.1"
+
+# Фолбэк SSH-учётки и порта на VPS, если у инвентарного хоста в
+# inventory/hosts не заданы ansible_user / ansible_port.
 socks5_tunnel_vps_user: "root"
 socks5_tunnel_vps_ssh_port: 22
-
-# Локальный адрес и порт туннеля. 172.21.0.1 — Docker bridge gateway,
-# поэтому контейнеры достают туннель напрямую.
-socks5_tunnel_local_address: "172.21.0.1"
-socks5_tunnel_local_port: 44135
 
 # SOCKS5-эндпоинт (на VPS), куда туннель форвардит. Должен совпадать с
 # тем, на чём слушает серверная половина роли на VPS
 # (socks5_server_bind_ip:socks5_server_port).
 socks5_tunnel_target: "127.0.0.1:44135"
 
-# SSH-ключ туннеля. Генерируется при первом запуске, его публичная часть
-# добавляется в authorized_keys на VPS с опциями restrict,port-forwarding
-# (ключ годится только для форвардинга портов, не для команд).
+# SSH-ключ туннелей (один на все VPS). Генерируется при первом запуске,
+# его публичная часть добавляется в authorized_keys на каждом VPS с
+# опциями restrict,port-forwarding (ключ годится только для
+# форвардинга портов, не для команд).
 socks5_tunnel_key_path: "/root/.ssh/id_ed25519_socks5_tunnel"
 
-# Имя systemd-юнита туннеля. Потребители (мосты в matrix playbook)
-# ссылаются на него через systemd_required_services_list_custom.
+# Каталог и шаблон systemd-юнита инстансов туннелей. Имя инстанса —
+# имя VPS из группы proxy_servers:
+# matrix-socks5-tunnel@socks5-1.service.
+socks5_tunnel_env_dir: "/etc/matrix-socks5-tunnel"
+socks5_tunnel_unit_template: "matrix-socks5-tunnel@.service"
+
+# Имя юнита-совместимости. Потребители (мосты в matrix-плейбуке)
+# ссылаются на это имя через systemd_required_services_list_custom,
+# поэтому оно остаётся: тонкий Type=oneshot RemainAfterExit-юнит,
+# Requires=mihomo.service, без ExecStart. Реальную работу делают
+# инстансы туннелей + mihomo.
 socks5_tunnel_unit_name: "matrix-socks5-tunnel.service"
 
 # Ручной юнит туннеля, если был настроен руками, — при первом запуске
 # останавливается, выключается и удаляется (заменяется ролью).
 socks5_tunnel_legacy_unit_path: "/etc/systemd/system/amnezia-socks5-tunnel.service"
+
+# ─── mihomo failover proxy (NAS) ─────────────────────────────────────
+# Единая точка входа для Docker-демона (127.0.0.1:7890, без пароля) и
+# мостов Matrix (0.0.0.0:44135, SOCKS5 с паролем): mihomo направляет
+# трафик в fallback-группу [туннели ко всем VPS по порядку, DIRECT].
+# VPS жив → трафик через первый живой VPS; все VPS мертвы → DIRECT.
+# По умолчанию выключено — включай в host_vars nas-хоста
+# (`socks5_mihomo_manage: true`).
+socks5_mihomo_manage: false
+
+# Пиннутая версия mihomo (MetaCubeX/mihomo). При расхождении с
+# установленным бинарником роль скачивает релиз с GitHub.
+socks5_mihomo_version: "v1.19.35"
+
+# Базовый URL релизов GitHub (меняй, если GitHub недоступен).
+socks5_mihomo_release_base_url: "https://github.com/MetaCubeX/mihomo/releases/download"
+
+# Бинарник и каталог конфигурации на хосте.
+socks5_mihomo_binary_path: "/usr/local/bin/mihomo"
+socks5_mihomo_config_dir: "/etc/mihomo"
+socks5_mihomo_config_path: "/etc/mihomo/config.yaml"
+
+# systemd-юнит mihomo.
+socks5_mihomo_unit_name: "mihomo.service"
+
+# Локальный HTTP-порт для dockerd/containerd (HTTP_PROXY,
+# HTTPS_PROXY=http://127.0.0.1:<порт>). Слушает только loopback, без
+# пароля (skip-auth-prefixes на 127.0.0.1/8).
+socks5_mihomo_docker_port: 7890
+
+# SOCKS5-порт для мостов Matrix (Docker-бридж 172.21.0.x). Слушает на
+# 0.0.0.0, требует те же креды, что и 3proxy на VPS (socks5_server_user
+# : socks5_server_password) — URL мостов не меняется.
+socks5_mihomo_bridge_port: 44135
+
+# URL и период health-check fallback-группы. Мёртвый туннель (ssh
+# переподключается, порт не отвечает) — группа уходит на следующий VPS
+# или DIRECT; восстановление возвращает первый живой по порядку списка.
+socks5_mihomo_healthcheck_url: "https://cp.cloudflare.com/generate_204"
+socks5_mihomo_healthcheck_interval: 30
+
+# Имя fallback-прокси-группы в генерируемом config.yaml.
+socks5_mihomo_group_name: "socks5-failover"
+
+# NO_PROXY для docker/containerd: локалка и приватные сети идут мимо
+# прокси (Docker-тянется наружу, но внутренние адреса — напрямую).
+socks5_mihomo_docker_no_proxy: "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
