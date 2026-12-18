@@ -5,33 +5,36 @@
 # Зачем: раньше единственный ssh-туннель слушал 172.21.0.1:44135 и
 # форвардил в ОДИН VPS. Теперь туннели (tunnel.yml) слушают только
 # 127.0.0.1:45101, 45102… (по одному на VPS), а mihomo:
-#   - принимает HTTP на 127.0.0.1:7890 без пароля (skip-auth-prefixes
-#     127.0.0.1/8) — для dockerd/containerd (docker pull через прокси);
-#   - принимает SOCKS5 на 0.0.0.0:44135 с теми же логином/паролем, что
-#     были у 3proxy на VPS — URL мостов Matrix (socks5h://proxy_user:
+#   - принимает HTTP на 127.0.0.1:7890 без пароля — для
+#     dockerd/containerd (docker pull через прокси);
+#   - принимает SOCKS5 на 172.21.0.1:44135 с теми же логином/паролем,
+#     что были у 3proxy на VPS — URL мостов Matrix (socks5h://proxy_user:
 #     PASS@172.21.0.1:44135) не меняется;
 #   - маршрутизирует всё в fallback-группу [socks5-1, socks5-2…, DIRECT]:
 #     первый живой VPS по порядку, все мертвы — DIRECT (прямой выход NAS).
 #
-# Авторизация listener'ов (проверено по докам/исходникам mihomo
-# v1.19.35, wiki.metacubex.one/en/config/inbound/listeners/socks/ и
-# docs/config.yaml):
-#   - у `listeners` типа socks поле `users` НЕ задано → слушатель
-#     наследует глобальный `authentication`;
-#   - `skip-auth-prefixes` глобально отключает проверку пароля для
-#     перечисленных IP/подсетей (127.0.0.1/8, ::1/128) — dockerd ходит
-#     с loopback без кредов, контейнеры мостов приходят с 172.21.0.x
-#     (не в skip-списке) и обязаны предъявить proxy_user:пароль.
+# Авторизация проверена по докам/исходникам mihomo v1.19.35
+# (wiki.metacubex.one/en/config/inbound/listeners/socks/ и docs/config.yaml):
+# у `listeners` типа socks поле `users` (username/password) задаёт
+# собственные креды слушателя и игнорирует глобальный `authentication`.
+# Поэтому глобальный authentication не задаём: mixed-port на loopback
+# остаётся без пароля (dockerd), а SOCKS5-слушатель мостов требует
+# proxy_user:пароль всегда (независимо от адреса источника).
 
 # ─── Пароль: из host_vars VPS-хостов (тот же, что у 3proxy) ──────────
 # На NAS-плее host_vars прокси-хостов доступны через hostvars. Пароль
 # должен быть одинаковым на всех VPS (один и тот же
 # secret_matrix_bridge_socks5_password в matrix-плейбуке) — если вдруг
 # разошёлся, падаем сразу, а не собираем полурабочий конфиг.
+- name: Initialize the list of VPS SOCKS5 passwords
+  ansible.builtin.set_fact:
+    socks5_mihomo_vps_passwords: []
+  tags: socks5-mihomo
+
 - name: Collect SOCKS5 server passwords from the VPS host_vars
   ansible.builtin.set_fact:
     socks5_mihomo_vps_passwords: >-
-      {{ socks5_mihomo_vps_passwords | default([]) + [
+      {{ socks5_mihomo_vps_passwords + [
         hostvars[item.name]['socks5_server_password'] | default('')
       ] }}
   loop: "{{ socks5_tunnel_vps_list }}"
@@ -58,6 +61,13 @@
   ansible.builtin.set_fact:
     socks5_mihomo_password: "{{ socks5_mihomo_vps_passwords[0] }}"
   no_log: true
+  tags: socks5-mihomo
+
+- name: Set the mihomo SOCKS5 username from the VPS host_vars
+  ansible.builtin.set_fact:
+    socks5_mihomo_username: >-
+      {{ hostvars[socks5_tunnel_vps_list[0].name].socks5_server_user
+         | default(socks5_server_user) }}
   tags: socks5-mihomo
 
 # ─── Бинарник mihomo (пиннутая версия) ───────────────────────────────
@@ -170,6 +180,7 @@
   register: socks5_mihomo_config_test
   failed_when: false
   changed_when: false
+  no_log: true
   when: not ansible_check_mode
   tags: socks5-mihomo
 
@@ -276,9 +287,121 @@
   ansible.builtin.command:
     cmd: "ss -tlnp sport = :{{ socks5_mihomo_bridge_port }}"
   register: socks5_mihomo_bridge_listener
-  until: "(':' ~ (socks5_mihomo_bridge_port | string)) in socks5_mihomo_bridge_listener.stdout"
+  until: "(socks5_mihomo_bridge_address ~ ':' ~ (socks5_mihomo_bridge_port | string)) in socks5_mihomo_bridge_listener.stdout"
   retries: 5
   delay: 3
   changed_when: false
   when: not ansible_check_mode
+  tags: socks5-mihomo
+
+# Функциональные проверки обоих потребителей mihomo: HTTP-proxy для
+# dockerd без авторизации (127.0.0.1:7890) и SOCKS5-слушатель мостов:
+# с кредами должен отвечать, без кредов — не пропускать. Пароль кладём
+# во временный curl-конфиг (-K), а не в командную строку.
+- name: Run the mihomo functional checks
+  when: not ansible_check_mode
+  tags: socks5-mihomo
+  block:
+    - name: Create a temporary curl config for the mihomo bridge check
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .curlcfg
+      register: socks5_mihomo_curl_config
+      changed_when: false # приёмочная проверка, файл ephemeral — удаляется ниже
+      tags: socks5-mihomo
+
+    - name: Write the SOCKS5 credentials into the temporary curl config
+      ansible.builtin.copy:
+        content: |
+          socks5-hostname = "{{ socks5_mihomo_username }}:{{ socks5_mihomo_password }}@{{ socks5_mihomo_bridge_address }}:{{ socks5_mihomo_bridge_port }}"
+        dest: "{{ socks5_mihomo_curl_config.path }}"
+        mode: "0600"
+      no_log: true
+      changed_when: false # приёмочная проверка, файл ephemeral — удаляется ниже
+      tags: socks5-mihomo
+
+    - name: Check that the docker HTTP proxy answers without authentication
+      ansible.builtin.command:
+        cmd: >-
+          curl -sS --max-time 15
+          --proxy http://127.0.0.1:{{ socks5_mihomo_docker_port }}
+          {{ socks5_mihomo_healthcheck_url }} -o /dev/null -sw '%{http_code}'
+      register: socks5_mihomo_docker_check
+      until: "(socks5_mihomo_docker_check.stdout | default('')) is match('^[1-5][0-9]{2}$')"
+      retries: 5
+      delay: 3
+      changed_when: false
+      tags: socks5-mihomo
+
+    - name: Check that the bridge SOCKS5 listener answers with the configured credentials
+      ansible.builtin.command:
+        cmd: >-
+          curl -sS --max-time 15 -K {{ socks5_mihomo_curl_config.path }}
+          {{ socks5_mihomo_healthcheck_url }} -o /dev/null -sw '%{http_code}'
+      register: socks5_mihomo_bridge_check
+      until: "(socks5_mihomo_bridge_check.stdout | default('')) is match('^[1-5][0-9]{2}$')"
+      retries: 5
+      delay: 3
+      changed_when: false
+      no_log: true
+      tags: socks5-mihomo
+
+    - name: Check that the bridge SOCKS5 listener rejects unauthenticated connections
+      ansible.builtin.command:
+        cmd: >-
+          curl -sS --max-time 15
+          --socks5-hostname {{ socks5_mihomo_bridge_address }}:{{ socks5_mihomo_bridge_port }}
+          {{ socks5_mihomo_healthcheck_url }} -o /dev/null -sw '%{http_code}'
+      register: socks5_mihomo_bridge_unauth_check
+      failed_when: false
+      changed_when: false
+      tags: socks5-mihomo
+  always:
+    - name: Remove the temporary curl config with the credentials
+      ansible.builtin.file:
+        path: "{{ socks5_mihomo_curl_config.path }}"
+        state: absent
+      when: socks5_mihomo_curl_config.path is defined
+      changed_when: false # приёмочная проверка, файла в системе не остаётся
+      tags: socks5-mihomo
+
+- name: Fail if the docker HTTP proxy check returned no HTTP response
+  ansible.builtin.fail:
+    msg: >-
+      Проверка HTTP-прокси mihomo 127.0.0.1:{{ socks5_mihomo_docker_port }}
+      не прошла: ожидался HTTP-ответ, получено
+      "{{ socks5_mihomo_docker_check.stdout | default('нет ответа') }}".
+      Смотри journalctl -u {{ socks5_mihomo_unit_name }}.
+  when:
+    - not ansible_check_mode
+    - "(socks5_mihomo_docker_check.stdout | default('')) is not match('^[1-5][0-9]{2}$')"
+  tags: socks5-mihomo
+
+- name: Fail if the bridge SOCKS5 check with credentials did not return an HTTP response
+  ansible.builtin.fail:
+    msg: >-
+      Проверка SOCKS5-слушателя mihomo
+      {{ socks5_mihomo_bridge_address }}:{{ socks5_mihomo_bridge_port }}
+      с кредами не прошла: ожидался HTTP-ответ, получено
+      "{{ socks5_mihomo_bridge_check.stdout | default('нет ответа') }}".
+      Смотри journalctl -u {{ socks5_mihomo_unit_name }}.
+  when:
+    - not ansible_check_mode
+    - "(socks5_mihomo_bridge_check.stdout | default('')) is not match('^[1-5][0-9]{2}$')"
+  tags: socks5-mihomo
+
+- name: Fail if the bridge SOCKS5 listener accepts unauthenticated connections
+  ansible.builtin.fail:
+    msg: >-
+      SOCKS5-слушатель mihomo
+      {{ socks5_mihomo_bridge_address }}:{{ socks5_mihomo_bridge_port }}
+      принял соединение без логина/пароля (HTTP
+      "{{ socks5_mihomo_bridge_unauth_check.stdout | default('') }}",
+      rc={{ socks5_mihomo_bridge_unauth_check.rc | default('?') }}).
+      Он должен требовать socks5_server_user / socks5_server_password.
+  when:
+    - not ansible_check_mode
+    - >-
+      (socks5_mihomo_bridge_unauth_check.stdout | default('')) is match('^[1-5][0-9]{2}$')
+      or (socks5_mihomo_bridge_unauth_check.rc | default(1)) == 0
   tags: socks5-mihomo

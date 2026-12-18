@@ -43,7 +43,7 @@ journald *extra_args: (run-tags "journald" extra_args)
 # Sets up self-healing SSH tunnels NAS->every VPS in [proxy_servers] (matrix-socks5-tunnel@<host>) + the compat alias unit — see README
 socks5-tunnel *extra_args: (run-tags "socks5-tunnel" extra_args)
 
-# Configures mihomo failover on the NAS: dockerd HTTP proxy (127.0.0.1:7890), bridge SOCKS5 listener (0.0.0.0:44135), fallback group [tunnels..., DIRECT] — see README
+# Configures mihomo failover on the NAS: dockerd HTTP proxy (127.0.0.1:7890), bridge SOCKS5 listener (172.21.0.1:44135), fallback group [tunnels..., DIRECT] — see README
 socks5-mihomo *extra_args: (run-tags "socks5-mihomo" extra_args)
 
 # Self-provisions the SOCKS5 proxy server on the VPS (Docker + 3proxy container, loopback-only port, retires the legacy Amnezia container) — see README

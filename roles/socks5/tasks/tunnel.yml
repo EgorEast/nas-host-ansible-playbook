@@ -128,7 +128,7 @@
 # Миграция со старого single-connection юнита matrix-socks5-tunnel.service
 # (ssh -N -L 172.21.0.1:44135 -> 127.0.0.1:44135): его ssh сейчас держит
 # порт 44135. Если файл ещё не compat-заглушка — останавливаем и выключаем,
-# чтобы освободить порт под слушатель mihomo (0.0.0.0:44135). Файл ниже
+# чтобы освободить порт под слушатель mihomo (172.21.0.1:44135). Файл ниже
 # перезаписывается compat-юнитом.
 - name: Check for an existing matrix-socks5-tunnel.service unit file
   ansible.builtin.stat:
@@ -150,7 +150,7 @@
     enabled: false
   when:
     - socks5_tunnel_existing_unit_stat.stat.exists
-    - "'compatibility alias' not in (socks5_tunnel_existing_unit_slurp.content | b64decode)"
+    - "'RemainAfterExit=yes' not in (socks5_tunnel_existing_unit_slurp.content | b64decode)"
   tags: socks5-tunnel
 
 # ─── Окружение инстансов туннелей ────────────────────────────────────

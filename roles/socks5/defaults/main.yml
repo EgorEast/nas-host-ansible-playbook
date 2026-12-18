@@ -109,7 +109,7 @@ socks5_tunnel_legacy_unit_path: "/etc/systemd/system/amnezia-socks5-tunnel.servi
 
 # ─── mihomo failover proxy (NAS) ─────────────────────────────────────
 # Единая точка входа для Docker-демона (127.0.0.1:7890, без пароля) и
-# мостов Matrix (0.0.0.0:44135, SOCKS5 с паролем): mihomo направляет
+# мостов Matrix (172.21.0.1:44135, SOCKS5 с паролем): mihomo направляет
 # трафик в fallback-группу [туннели ко всем VPS по порядку, DIRECT].
 # VPS жив → трафик через первый живой VPS; все VPS мертвы → DIRECT.
 # По умолчанию выключено — включай в host_vars nas-хоста
@@ -133,12 +133,13 @@ socks5_mihomo_unit_name: "mihomo.service"
 
 # Локальный HTTP-порт для dockerd/containerd (HTTP_PROXY,
 # HTTPS_PROXY=http://127.0.0.1:<порт>). Слушает только loopback, без
-# пароля (skip-auth-prefixes на 127.0.0.1/8).
+# пароля.
 socks5_mihomo_docker_port: 7890
 
-# SOCKS5-порт для мостов Matrix (Docker-бридж 172.21.0.x). Слушает на
-# 0.0.0.0, требует те же креды, что и 3proxy на VPS (socks5_server_user
-# : socks5_server_password) — URL мостов не меняется.
+# SOCKS5-слушатель для мостов Matrix (Docker-бридж gateway). Требует
+# те же креды, что и 3proxy на VPS (socks5_server_user /
+# socks5_server_password), — URL мостов (172.21.0.1:44135) не меняется.
+socks5_mihomo_bridge_address: "172.21.0.1"
 socks5_mihomo_bridge_port: 44135
 
 # URL и период health-check fallback-группы. Мёртвый туннель (ssh

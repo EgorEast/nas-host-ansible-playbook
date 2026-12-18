@@ -317,7 +317,9 @@ socks5_mihomo_manage: true
 - при изменении drop-in'ов делает `daemon-reload` и **последовательный**
   рестарт: сначала `containerd`, потом `docker`;
 - проверяет `systemctl is-active mihomo`, слушатели
-  `127.0.0.1:7890` и `0.0.0.0:44135`.
+  `127.0.0.1:7890` и `172.21.0.1:44135`, а также функционально:
+  HTTP-прокси dockerd отвечает без пароля, SOCKS5-слушатель мостов
+  отвечает с кредами и не пропускает соединения без авторизации.
 
 **Порядок загрузки:** `docker` → `mihomo` (`After=docker.service`) →
 юниты мостов (`Require` compat-алиас → `Requires=mihomo.service`).
@@ -348,22 +350,20 @@ allow-lan: false
 ipv6: false
 mode: rule
 log-level: warning
-authentication:                  # общая авторизация http/socks-инбаундов
-  - "proxy_user:<пароль>"
-skip-auth-prefixes:              # loopback без пароля (dockerd), мосты — с паролем
-  - 127.0.0.1/8
-  - ::1/128
 listeners:
   - name: matrix-bridges
-    type: socks                   # без users → наследует authentication
+    type: socks
+    listen: 172.21.0.1            # Docker bridge gateway
     port: 44135
-    listen: 0.0.0.0
+    users:                        # собственные креды слушателя (мосты)
+      - username: "proxy_user"
+        password: "<пароль>"
 proxies:                         # по одному на VPS, имя = inventory hostname
   - name: socks5-1
     type: socks5
     server: 127.0.0.1
     port: 45101                  # socks5_tunnel_backend_base_port + индекс
-    username: proxy_user
+    username: "proxy_user"
     password: "<пароль>"
 proxy-groups:
   - name: socks5-failover
@@ -377,10 +377,12 @@ rules:
 
 Схема проверена по документации и исходникам mihomo v1.19.35
 (`wiki.metacubex.one/en/config/inbound/listeners/socks/`, `docs/config.yaml`):
-`users` в socks-listener'е не задан → наследуется глобальный
-`authentication`; `skip-auth-prefixes` отключает пароль для 127.0.0.1/8
-и ::1/128. Docker-порт отдаёт `mixed-port` (отдельный listener на 7890
-был бы конфликтом bind'а того же порта); `listen: 0.0.0.0` у listener'а
+`listeners[].users` (username/password) задаёт креды конкретного
+socks-слушателя и игнорирует глобальный `authentication`, поэтому
+глобальную авторизацию не включаем — mixed-port на loopback остаётся
+без пароля (dockerd), а SOCKS5-слушатель мостов требует креды всегда.
+Docker-порт отдаёт `mixed-port` (отдельный listener на 7890 был бы
+конфликтом bind'а того же порта); `listen: 172.21.0.1` у listener'а
 работает независимо от `allow-lan` (тот управляет только
 `port`/`socks-port`/`mixed-port`).
 
@@ -553,7 +555,7 @@ systemctl status 'matrix-socks5-tunnel@*'
 
 # mihomo (NAS): слушатели для мостов и dockerd + active:
 ss -tlnp sport = :44135
-# LISTEN на 0.0.0.0:44135 (SOCKS5 для мостов, с паролем)
+# LISTEN на 172.21.0.1:44135 (SOCKS5 для мостов, с паролем)
 ss -tlnp sport = :7890
 # LISTEN на 127.0.0.1:7890 (HTTP для dockerd, без пароля)
 systemctl status mihomo
@@ -566,7 +568,12 @@ systemctl status matrix-socks5-tunnel
 # Функциональная проверка через мостовой порт (с кредами):
 curl -sS --socks5-hostname "proxy_user:<пароль>@172.21.0.1:44135" \
   https://cp.cloudflare.com/generate_204 -o /dev/null -w '%{http_code}\n'
-# 204; без кредов — отказ авторизации
+# 204; без кредов — отказ авторизации (curl завершится ошибкой, не 2xx/3xx)
+
+# HTTP-прокси для dockerd без пароля:
+curl -sS --proxy http://127.0.0.1:7890 \
+  https://cp.cloudflare.com/generate_204 -o /dev/null -w '%{http_code}\n'
+# 204
 
 # SOCKS5 server (на VPS) — см. раздел «Проверки SOCKS5 server»:
 ss -tlnp sport = :44135
@@ -652,8 +659,9 @@ ss -tlnp sport = :44135
 - `socks5_mihomo_binary_path` — путь к бинарнику (`/usr/local/bin/mihomo`)
 - `socks5_mihomo_config_dir` / `socks5_mihomo_config_path` — каталог и файл конфига (`/etc/mihomo`, `/etc/mihomo/config.yaml`; 0700/0600, `no_log` — внутри пароль)
 - `socks5_mihomo_unit_name` — имя systemd-юнита (`mihomo.service`; `After=docker.service`)
-- `socks5_mihomo_docker_port` — loopback HTTP-порт для dockerd/containerd (`7890`, `mixed-port`, без пароля — `skip-auth-prefixes` на 127.0.0.1/8)
-- `socks5_mihomo_bridge_port` — SOCKS5-порт для мостов Matrix (`44135`, слушает `0.0.0.0`, с теми же кредами `proxy_user:<пароль>` — URL мостов не меняется)
+- `socks5_mihomo_docker_port` — loopback HTTP-порт для dockerd/containerd (`7890`, `mixed-port`, без пароля)
+- `socks5_mihomo_bridge_address` — адрес SOCKS5-слушателя для мостов Matrix (`172.21.0.1` — Docker bridge gateway)
+- `socks5_mihomo_bridge_port` — SOCKS5-порт для мостов Matrix (`44135`, с теми же кредами `proxy_user:<пароль>` через `listeners[].users` — URL мостов не меняется)
 - `socks5_mihomo_healthcheck_url` / `socks5_mihomo_healthcheck_interval` — health-check fallback-группы (`https://cp.cloudflare.com/generate_204`, `30` с)
 - `socks5_mihomo_group_name` — имя fallback-группы в config.yaml (`socks5-failover`; прокси по порядку списка + `DIRECT` последним)
 - `socks5_mihomo_docker_no_proxy` — значение `NO_PROXY` в drop-in'ах docker/containerd (`localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12`)

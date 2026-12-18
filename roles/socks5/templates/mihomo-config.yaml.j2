@@ -2,21 +2,23 @@
 # Managed by socks5 ansible role. Правки руками будут перезаписаны.
 #
 # mihomo: единая точка входа для dockerd (127.0.0.1:7890, без пароля) и
-# мостов Matrix (0.0.0.0:44135, SOCKS5 с паролем). Трафик уходит в
-# fallback-группу [туннели ко всем VPS по порядку, DIRECT]: первый живой
-# VPS по порядку списка; все мертвы → DIRECT.
+# мостов Matrix ({{ socks5_mihomo_bridge_address }}:{{ socks5_mihomo_bridge_port }},
+# SOCKS5 с паролем). Трафик уходит в fallback-группу [туннели ко всем VPS
+# по порядку, DIRECT]: первый живой VPS по порядку списка; все мертвы →
+# DIRECT.
 #
-# Схема проверена по докам и исходникам mihomo {{ socks5_mihomo_version }}:
-#   - глобальный `authentication` + `skip-auth-prefixes` действуют на
-#     http/socks-инбаунды; `listeners[].users` не задан → наследуется
-#     глобальный authentication;
-#   - skip-auth-prefixes 127.0.0.1/8 и ::1/128 — dockerd с loopback без
-#     кредов; мосты приходят с 172.21.0.x и обязаны авторизоваться;
+# Авторизация проверена по докам/исходникам mihomo {{ socks5_mihomo_version }}:
+#   - у `listeners` типа socks поле `users` (username/password) задаёт
+#     собственные креды слушателя и игнорирует глобальный `authentication`;
+#     отдельный глобальный authentication не нужен — mixed-port остаётся
+#     без пароля (он слушает только 127.0.0.1), а SOCKS5-слушатель мостов
+#     всегда требует user:password, независимо от адреса источника;
 #   - docker-порт отдаёт `mixed-port` (HTTP+SOCKS на 127.0.0.1, т.к.
 #     allow-lan: false), отдельный listener на 7890 был бы конфликтом
 #     bind'а того же порта;
-#   - у socks-listener'а матрицы `listen: 0.0.0.0` работает независимо
-#     от allow-lan (allow-lan управляет только port/socks-port/mixed-port).
+#   - у socks-listener'а мостов `listen: {{ socks5_mihomo_bridge_address }}`
+#     работает независимо от allow-lan (allow-lan управляет только
+#     port/socks-port/mixed-port).
 mixed-port: {{ socks5_mihomo_docker_port }}
 bind-address: 127.0.0.1
 allow-lan: false
@@ -24,17 +26,14 @@ ipv6: false
 mode: rule
 log-level: warning
 
-authentication:
-  - "{{ socks5_server_user }}:{{ socks5_mihomo_password }}"
-skip-auth-prefixes:
-  - 127.0.0.1/8
-  - ::1/128
-
 listeners:
   - name: matrix-bridges
     type: socks
+    listen: {{ socks5_mihomo_bridge_address }}
     port: {{ socks5_mihomo_bridge_port }}
-    listen: 0.0.0.0
+    users:
+      - username: {{ socks5_mihomo_username | to_json }}
+        password: {{ socks5_mihomo_password | to_json }}
 
 # Верхние SOCKS5-прокси = ssh-туннели на 127.0.0.1:<45101 + индекс> к
 # 3proxy на каждом VPS из [proxy_servers]. Имя = inventory hostname
@@ -45,8 +44,8 @@ proxies:
     type: socks5
     server: 127.0.0.1
     port: {{ vps.local_port }}
-    username: {{ socks5_server_user }}
-    password: "{{ socks5_mihomo_password }}"
+    username: {{ socks5_mihomo_username | to_json }}
+    password: {{ socks5_mihomo_password | to_json }}
 {% endfor %}
 
 proxy-groups:

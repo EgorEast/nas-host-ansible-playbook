@@ -9,7 +9,7 @@
 # Реальную работу делают:
 #   - matrix-socks5-tunnel@<vps>.service — ssh-туннели ко всем VPS
 #     (слушают 127.0.0.1:45101, 45102, ...);
-#   - mihomo.service — слушает 0.0.0.0:44135 (мосты) и 127.0.0.1:7890
+#   - mihomo.service — слушает 172.21.0.1:44135 (мосты) и 127.0.0.1:7890
 #     (dockerd), направляет трафик в fallback-группу [туннели, DIRECT].
 # Requires=mihomo.service: потянув этот юнит, systemd гарантированно
 # поднимет mihomo (а тот — после docker.service, см. mihomo.service).

@@ -2,7 +2,7 @@
 # Managed by socks5 ansible role. Правки руками будут перезаписаны.
 #
 # mihomo: failover-прокси на NAS для dockerd (127.0.0.1:7890) и мостов
-# Matrix (0.0.0.0:44135). After=docker.service — docker стартует первым;
+# Matrix (172.21.0.1:44135). After=docker.service — docker стартует первым;
 # в drop-in'ах docker/containerd НЕТ After/Wants=mihomo.service (иначе
 # цикл зависимости). Boot-порядок: docker → mihomo (After=docker) →
 # юниты, Require'ящие matrix-socks5-tunnel.service → mihomo.

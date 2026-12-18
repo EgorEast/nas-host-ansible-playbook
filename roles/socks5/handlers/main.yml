@@ -3,8 +3,9 @@
 #
 # Порядок в этом файле = порядок выполнения: daemon reload → containerd →
 # docker. ВНИМАНИЕ: на хосте systemd 257; `systemctl restart containerd docker`
-# ОДНОЙ командой вешает multi-queue рестарт в дедлок (parallel job queue).
-# Поэтому рестарты — строго раздельными вызовами systemctl: сначала
+# ОДНОЙ командой вешает multi-queue рестарт в дедлок (parallel job queue,
+# 57 зависимых юнитов на этом хосте). НИКОГДА не перезапускай containerd и
+# docker одной командой — только раздельными вызовами systemctl: сначала
 # containerd, дождались, потом docker (два handler'а подряд делают именно
 # это: Ansible выполняет их последовательно).
 
