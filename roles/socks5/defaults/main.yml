@@ -126,6 +126,14 @@ socks5_tunnel_target: "127.0.0.1:44135"
 # форвардинга портов, не для команд).
 socks5_tunnel_key_path: "/root/.ssh/id_ed25519_socks5_tunnel"
 
+# Необязательный SSH-ключ для авторизации туннельного ключа на VPS
+# (задача идёт с delegate_to: localhost, то есть с управляющей машины).
+# Пусто — используется стандартный ключ управляющей машины (ноутбук).
+# В Semaphore (задачи выполняются внутри контейнера) задай
+# socks5_semaphore_key_path=/keys/semaphore_ed25519 — тогда ssh пойдёт
+# с явным `-i` и IdentitiesOnly=yes.
+socks5_semaphore_key_path: ""
+
 # Каталог и шаблон systemd-юнита инстансов туннелей. Имя инстанса —
 # имя VPS из группы proxy_servers:
 # matrix-socks5-tunnel@socks5-1.service.
